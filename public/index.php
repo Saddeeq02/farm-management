@@ -503,6 +503,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 header('Location: /?page=production');
                 exit;
 
+            case 'distribute_shared_water':
+                $wRes = $farm->distributeSharedWaterToFlocks($_POST);
+                $costPart = $wRes['total_cost'] > 0 ? (' (₦' . number_format($wRes['total_cost'], 2) . ')') : '';
+                $setFlash('flash_success', $wRes['shared']
+                    ? "Disbursed {$wRes['total_liters']} L water{$costPart} proportionally across {$wRes['flocks_count']} active flock(s) by live bird count."
+                    : "Logged {$wRes['total_liters']} L water{$costPart} to selected flock.");
+                header('Location: /?page=production');
+                exit;
+
             case 'update_inventory_waste':
                 $farm->updateInventoryWaste((int) ($_POST['waste_id'] ?? 0), $_POST);
                 $setFlash('flash_success', 'Stock waste record updated and inventory balance resynced.');

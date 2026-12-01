@@ -275,10 +275,16 @@
                 </thead>
                 <tbody class="divide-y divide-slate-200/70 dark:divide-slate-800/70 text-sm">
                     @foreach ($inventoryItems as $item)
-                        <tr class="hover:bg-white/40 dark:hover:bg-slate-800/30 transition">
+                        @php $restockList = $item['restock_records'] ?? []; @endphp
+                        <tr class="hover:bg-white/40 dark:hover:bg-slate-800/30 transition cursor-pointer" onclick="toggleInvRestockRecords({{ (int)$item['id'] }})">
                             <td class="py-4 px-5">
-                                <div class="font-semibold text-slate-900 dark:text-white">{{ $item['item_name'] }}</div>
-                                <div class="text-xs text-slate-500 dark:text-slate-400">Purchased {{ $item['purchase_date'] ?? '2026-10-15' }} • Consumed: {{ \App\Core\FarmService::fmtQty((float)$item['total_consumed']) }} {{ $item['unit_label'] }}</div>
+                                <div class="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                                    <span>{{ $item['item_name'] }}</span>
+                                    <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30">
+                                        {{ count($restockList) }} record(s) ▾
+                                    </span>
+                                </div>
+                                <div class="text-xs text-slate-500 dark:text-slate-400">Last stocked {{ $item['purchase_date'] ?? '2026-10-15' }} • Consumed: {{ \App\Core\FarmService::fmtQty((float)$item['total_consumed']) }} {{ $item['unit_label'] }}</div>
                             </td>
                             <td class="py-4 px-4">
                                 <span class="px-2.5 py-1 rounded-full text-xs font-semibold uppercase {{ $item['category'] === 'medicine' ? 'bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30' : ($item['category'] === 'starter' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30' : ($item['category'] === 'grower' ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30' : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30')) }}">
@@ -313,15 +319,62 @@
                             <td class="py-4 px-5 text-right font-mono font-semibold text-slate-900 dark:text-white">
                                 ₦{{ number_format($item['remaining_value'], 2) }}
                             </td>
-                            <td class="py-4 px-4 text-right whitespace-nowrap space-x-1">
+                            <td class="py-4 px-4 text-right whitespace-nowrap space-x-1" onclick="event.stopPropagation();">
                                 <button type="button" onclick="openRestockInventoryModal({{ (int)$item['id'] }})"
                                         class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35 text-xs font-sans font-semibold transition cursor-pointer">
                                     <i class="fa-solid fa-plus"></i> Restock
+                                </button>
+                                <button type="button" onclick="toggleInvRestockRecords({{ (int)$item['id'] }})"
+                                        class="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30 text-xs font-sans font-semibold transition cursor-pointer">
+                                    <i class="fa-solid fa-clock-rotate-left"></i> Records
                                 </button>
                                 <button type="button" onclick="openEditInventoryModal({{ (int)$item['id'] }})"
                                         class="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-xs font-sans font-semibold transition cursor-pointer">
                                     <i class="fa-solid fa-pen"></i> Edit
                                 </button>
+                            </td>
+                        </tr>
+                        <tr id="invRestockRecords-{{ (int)$item['id'] }}" class="hidden bg-slate-50/90 dark:bg-slate-900/70">
+                            <td colspan="8" class="px-6 py-3.5 border-t border-slate-200/70 dark:border-slate-800/70">
+                                <div class="flex items-center justify-between mb-2">
+                                    <span class="text-xs font-bold text-slate-800 dark:text-slate-100">
+                                        <i class="fa-solid fa-clock-rotate-left text-emerald-500 mr-1"></i>
+                                        Restock &amp; Purchase History — {{ $item['item_name'] }}
+                                    </span>
+                                    <span class="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                                        Total Cumulative Spend: ₦{{ number_format((float)$item['total_cost'], 2) }}
+                                    </span>
+                                </div>
+                                <div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-950/60">
+                                    <table class="w-full text-left text-xs font-mono">
+                                        <thead>
+                                            <tr class="border-b border-slate-200 dark:border-slate-800 text-[10px] uppercase text-slate-500 dark:text-slate-400">
+                                                <th class="py-2 px-3">Date</th>
+                                                <th class="py-2 px-3">Type</th>
+                                                <th class="py-2 px-3 text-right">Qty Added</th>
+                                                <th class="py-2 px-3 text-right">Amount Paid</th>
+                                                <th class="py-2 px-3 text-right">Stock Balance After</th>
+                                                <th class="py-2 px-3 text-right">Unit Cost</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody class="divide-y divide-slate-200/70 dark:divide-slate-800/70">
+                                            @foreach ($restockList as $rec)
+                                                <tr>
+                                                    <td class="py-2 px-3 text-slate-600 dark:text-slate-300">{{ $rec['date'] ?: '—' }}</td>
+                                                    <td class="py-2 px-3 font-sans">
+                                                        <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold {{ $rec['type'] === 'Restock' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300' }}">
+                                                            {{ $rec['type'] }}
+                                                        </span>
+                                                    </td>
+                                                    <td class="py-2 px-3 text-right font-semibold text-emerald-600 dark:text-emerald-400">+{{ $rec['display_qty'] }}</td>
+                                                    <td class="py-2 px-3 text-right font-bold text-slate-900 dark:text-white">₦{{ number_format((float)$rec['amount_paid'], 2) }}</td>
+                                                    <td class="py-2 px-3 text-right text-slate-700 dark:text-slate-300">{{ \App\Core\FarmService::fmtQty((float)$rec['balance_after']) }} {{ $item['unit_label'] }}</td>
+                                                    <td class="py-2 px-3 text-right text-slate-600 dark:text-slate-400">₦{{ number_format((float)$rec['unit_cost_after'], 4) }}/{{ $item['unit_label'] }}</td>
+                                                </tr>
+                                            @endforeach
+                                        </tbody>
+                                    </table>
+                                </div>
                             </td>
                         </tr>
                     @endforeach
@@ -532,6 +585,12 @@
                 </button>
             </div>
         </form>
+
+        <!-- Recent Restock Records inside Modal -->
+        <div class="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800">
+            <span class="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-2">Previous Restock &amp; Purchase Records</span>
+            <div id="restockModalHistoryList" class="space-y-1.5 max-h-36 overflow-y-auto text-[11px] font-mono"></div>
+        </div>
     </div>
 </div>
 
@@ -637,10 +696,16 @@ foreach ($inventoryItems ?? [] as $_it) {
         'total_quantity_g_or_ml' => (float) ($_it['total_quantity_g_or_ml'] ?? 0),
         'total_cost' => (float) ($_it['total_cost'] ?? 0),
         'purchase_date' => $_it['purchase_date'] ?? date('Y-m-d'),
+        'restock_records' => $_it['restock_records'] ?? [],
     ];
 }
 echo json_encode($invEditMap, JSON_UNESCAPED_UNICODE);
 ?>;
+
+function toggleInvRestockRecords(itemId) {
+    const row = document.getElementById('invRestockRecords-' + itemId);
+    if (row) row.classList.toggle('hidden');
+}
 
 function openRestockInventoryModal(itemId) {
     const it = window.invItemsEditMap[String(itemId)] || window.invItemsEditMap[itemId];
@@ -651,6 +716,20 @@ function openRestockInventoryModal(itemId) {
     document.getElementById('restockQtyInput').value = '';
     document.getElementById('restockCostInput').value = '';
     document.getElementById('restockUnitSelect').value = (it.unit_type === 'ml') ? 'l' : 'kg';
+
+    const histEl = document.getElementById('restockModalHistoryList');
+    if (histEl) {
+        const recs = Array.isArray(it.restock_records) ? it.restock_records : [];
+        histEl.innerHTML = recs.map((r) => `
+            <div class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-100/80 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800">
+                <div>
+                    <span class="font-semibold text-slate-800 dark:text-slate-200">${r.date || '—'}</span>
+                    <span class="ml-1 text-[10px] text-emerald-600 dark:text-emerald-400">+${r.display_qty || ''}</span>
+                </div>
+                <strong class="text-slate-900 dark:text-white">₦${Number(r.amount_paid || 0).toLocaleString('en-NG', {minimumFractionDigits:2, maximumFractionDigits:2})}</strong>
+            </div>
+        `).join('');
+    }
     openModal('restockInventoryModal');
 }
 

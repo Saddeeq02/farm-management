@@ -222,13 +222,22 @@ class FarmService
         }
         $items = $this->db->getTable('inventory_items');
         $prodLogs = $this->db->getTable('production_daily_logs');
+        $restockRows = $this->db->getTable('inventory_restock_logs');
+
+        $restocksByItem = [];
+        foreach ($restockRows as $rr) {
+            $rItemId = (int) ($rr['inventory_item_id'] ?? 0);
+            if ($rItemId > 0) {
+                $restocksByItem[$rItemId][] = $rr;
+            }
+        }
 
         // Calculate average daily consumption per item across logs
         $consumedByItem = [];
         foreach ($prodLogs as $log) {
             $fId = (int) ($log['feed_item_id'] ?? 0);
             if ($fId > 0) {
-                $consumedByItem[$fId] = ($consumedByItem[$fId] ?? 0.0) + (float) $log['feed_grams'];
+                $consumedByItem[$fId] = ($consumedByItem[$fId] ?? 0.0) + (float) $log['feed_grams'] + (float) ($log['wasted_feed_grams'] ?? 0);
             }
             $mId = (int) ($log['med_item_id'] ?? 0);
             if ($mId > 0 && empty($log['medications_used'])) {
@@ -268,6 +277,39 @@ class FarmService
             $item['cost_per_50kg_bag'] = round($unitCost * 50000, 2);
             $item['total_consumed'] = $consumedByItem[$id] ?? 0.0;
             $item['low_stock'] = $stockPct <= 25.0;
+
+            $itemRestocks = $restocksByItem[$id] ?? [];
+            usort($itemRestocks, fn($a, $b) => strcmp($b['restock_date'] ?? '', $a['restock_date'] ?? '') ?: ((int) ($b['id'] ?? 0) <=> (int) ($a['id'] ?? 0)));
+            $sumAddedQty = array_sum(array_map(fn($r) => (float) ($r['added_quantity_base'] ?? 0), $itemRestocks));
+            $sumAddedCost = array_sum(array_map(fn($r) => (float) ($r['amount_paid'] ?? 0), $itemRestocks));
+            $baseInitQty = max(0.0, round($initial - $sumAddedQty, 4));
+            $baseInitCost = max(0.0, round((float) ($item['total_cost'] ?? 0) - $sumAddedCost, 2));
+
+            $records = [];
+            foreach ($itemRestocks as $rr) {
+                $records[] = [
+                    'type' => 'Restock',
+                    'date' => (string) ($rr['restock_date'] ?? ''),
+                    'added_base' => (float) ($rr['added_quantity_base'] ?? 0),
+                    'display_qty' => (string) ($rr['display_qty'] ?? (self::fmtQty((float) ($rr['added_quantity_base'] ?? 0)) . ' ' . $unitLabel)),
+                    'amount_paid' => (float) ($rr['amount_paid'] ?? 0),
+                    'balance_after' => (float) ($rr['new_balance_after'] ?? 0),
+                    'unit_cost_after' => (float) ($rr['new_unit_cost'] ?? $unitCost),
+                ];
+            }
+            if ($baseInitQty > 0 || empty($records)) {
+                $records[] = [
+                    'type' => 'Initial Stock',
+                    'date' => (string) ($item['purchase_date'] ?? ''),
+                    'added_base' => $baseInitQty > 0 ? $baseInitQty : $initial,
+                    'display_qty' => self::fmtQty($baseInitQty > 0 ? $baseInitQty : $initial) . ' ' . $unitLabel,
+                    'amount_paid' => $baseInitCost,
+                    'balance_after' => $baseInitQty > 0 ? $baseInitQty : $initial,
+                    'unit_cost_after' => ($baseInitQty > 0) ? round($baseInitCost / $baseInitQty, 6) : $unitCost,
+                ];
+            }
+            $item['restock_records'] = $records;
+            $item['restock_count'] = count($itemRestocks);
 
             $enriched[] = $item;
         }
@@ -3613,10 +3655,99 @@ class FarmService
         ]);
 
         $unitLabel = (($item['unit_type'] ?? 'g') === 'ml') ? 'ml' : 'g';
+        $this->db->insert('inventory_restock_logs', [
+            'inventory_item_id' => $itemId,
+            'item_name' => (string) ($item['item_name'] ?? ''),
+            'restock_date' => $restockDate,
+            'added_quantity_base' => $addedBaseQty,
+            'display_qty' => self::fmtQty($rawQty) . ' ' . $unitMode,
+            'unit_label' => $unitLabel,
+            'amount_paid' => $addedCost,
+            'new_balance_after' => $newRemQty,
+            'new_unit_cost' => $newUnitCost,
+        ]);
+
         $this->addAiMemory(
             "Restocked {$item['item_name']}: +" . self::fmtQty($addedBaseQty) . "{$unitLabel} for ₦" . number_format($addedCost, 2) . " (new balance: " . self::fmtQty($newRemQty) . "{$unitLabel}).",
             'inventory'
         );
+    }
+
+    /**
+     * Disburse water volume (Liters) and water cost (₦) across all active flocks proportionally by live bird count (or to a single flock).
+     */
+    public function distributeSharedWaterToFlocks(array $input): array
+    {
+        $rawTarget = trim((string) ($input['target_batch_id'] ?? 'ALL_ACTIVE'));
+        $totalLiters = round(max(0.0001, (float) ($input['water_liters'] ?? 0)), 4);
+        $totalCost = round(max(0.0, (float) ($input['water_cost'] ?? 0)), 2);
+        $logDate = !empty($input['log_date']) ? (string) $input['log_date'] : date('Y-m-d');
+        $baseNote = trim((string) ($input['notes'] ?? '')) ?: 'Water refill';
+
+        if ($rawTarget !== '' && strtoupper($rawTarget) !== 'ALL_ACTIVE' && (int) $rawTarget > 0) {
+            $batchId = (int) $rawTarget;
+            $batch = $this->db->findById('production_batches', $batchId);
+            if (!$batch) {
+                throw new RuntimeException('Selected Production Batch does not exist.');
+            }
+            $this->addProductionDailyLog([
+                'production_batch_id' => $batchId,
+                'log_date' => $logDate,
+                'mortality_count' => 0,
+                'water_liters' => $totalLiters,
+                'water_other_cost' => $totalCost,
+                'notes' => $baseNote,
+            ]);
+            return [
+                'flocks_count' => 1,
+                'total_liters' => $totalLiters,
+                'total_cost' => $totalCost,
+                'shared' => false,
+            ];
+        }
+
+        $enrichedBatches = $this->getProductionBatchesEnriched();
+        $activeFlocks = array_values(array_filter(
+            $enrichedBatches,
+            fn($pb) => (int) ($pb['metrics']['current_in_house_birds'] ?? 0) > 0 && ($pb['status'] ?? 'Active') !== 'Completed'
+        ));
+        if (empty($activeFlocks)) {
+            throw new RuntimeException('No active production flocks with live birds available to disburse water.');
+        }
+
+        $totalBirds = 0;
+        foreach ($activeFlocks as $af) {
+            $totalBirds += max(1, (int) ($af['metrics']['current_in_house_birds'] ?? 1));
+        }
+
+        $flockCount = count($activeFlocks);
+        $remLiters = $totalLiters;
+        $remCost = $totalCost;
+
+        foreach ($activeFlocks as $idx => $af) {
+            $birds = max(1, (int) ($af['metrics']['current_in_house_birds'] ?? 1));
+            $isLast = ($idx === $flockCount - 1);
+            $shareLiters = $isLast ? round($remLiters, 4) : round($totalLiters * ($birds / $totalBirds), 4);
+            $shareCost = $isLast ? round($remCost, 2) : round($totalCost * ($birds / $totalBirds), 2);
+            $remLiters = round($remLiters - $shareLiters, 4);
+            $remCost = round($remCost - $shareCost, 2);
+
+            $this->addProductionDailyLog([
+                'production_batch_id' => (int) $af['id'],
+                'log_date' => $logDate,
+                'mortality_count' => 0,
+                'water_liters' => max(0.0, $shareLiters),
+                'water_other_cost' => max(0.0, $shareCost),
+                'notes' => $baseNote . " (Shared water • {$birds}/{$totalBirds} live birds across {$flockCount} flocks)",
+            ]);
+        }
+
+        return [
+            'flocks_count' => $flockCount,
+            'total_liters' => $totalLiters,
+            'total_cost' => $totalCost,
+            'shared' => true,
+        ];
     }
 
     /**
