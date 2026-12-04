@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+ob_start();
+
 if (session_status() === PHP_SESSION_NONE && !getenv('VERCEL')) {
     @session_start();
 }

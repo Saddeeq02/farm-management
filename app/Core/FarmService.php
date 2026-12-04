@@ -1156,7 +1156,7 @@ class FarmService
 
         return $this->db->insert('incubation_daily_logs', [
             'incubation_batch_id' => $batchId,
-            'log_date' => $input['log_date'] ?: date('Y-m-d'),
+            'log_date' => !empty($input['log_date']) ? (string) $input['log_date'] : date('Y-m-d'),
             'stage' => trim((string) ($input['stage'] ?? 'Setter')),
             'milestone' => trim((string) ($input['milestone'] ?? 'Daily Inspection')),
             'temperature_c' => (float) ($input['temperature_c'] ?? 37.5),
@@ -1215,7 +1215,7 @@ class FarmService
             'fertility_rate' => $fertilityRate,
             'hatchability_rate' => $hatchabilityRate,
             'cost_per_chick' => $costPerChick,
-            'breakout_date' => $input['breakout_date'] ?: date('Y-m-d'),
+            'breakout_date' => !empty($input['breakout_date']) ? (string) $input['breakout_date'] : date('Y-m-d'),
         ]);
 
         if ($batch['status'] === 'Active') {
@@ -1390,7 +1390,7 @@ class FarmService
             'target_profit_margin_pct' => $targetMargin,
             'target_selling_price' => $targetSellingPrice,
             'initial_age_days' => $initialAgeDays,
-            'start_date' => $input['start_date'] ?: date('Y-m-d'),
+            'start_date' => !empty($input['start_date']) ? (string) $input['start_date'] : date('Y-m-d'),
             'status' => 'Active',
         ]);
     }
@@ -1590,7 +1590,7 @@ class FarmService
 
         $logId = $this->db->insert('production_daily_logs', [
             'production_batch_id' => $batchId,
-            'log_date' => $input['log_date'] ?: date('Y-m-d'),
+            'log_date' => !empty($input['log_date']) ? (string) $input['log_date'] : date('Y-m-d'),
             'mortality_count' => $mortality,
             'good_eggs' => $goodEggs,
             'cracked_eggs' => $crackedEggs,
@@ -1619,7 +1619,7 @@ class FarmService
             ]);
             if ($batch['current_bird_count'] > 0 && ($mortality / max(1, (int) $batch['current_bird_count'])) >= 0.01) {
                 $this->addAiMemory(
-                    "Mortality spike in {$batch['batch_code']} ({$batch['flock_type']}): {$mortality} birds died on " . ($input['log_date'] ?: date('Y-m-d')) . ".",
+                    "Mortality spike in {$batch['batch_code']} ({$batch['flock_type']}): {$mortality} birds died on " . (!empty($input['log_date']) ? (string) $input['log_date'] : date('Y-m-d')) . ".",
                     'flock_insight'
                 );
             }
@@ -1629,7 +1629,7 @@ class FarmService
             $med = $this->db->findById('inventory_items', $medItemId);
             if ($med) {
                 $this->addAiMemory(
-                    "Treatment logged for {$batch['batch_code']}: {$med['item_name']} ({$medDose} " . ($med['unit_type'] === 'Weight' ? 'g' : 'ml') . ") on " . ($input['log_date'] ?: date('Y-m-d')) . ".",
+                    "Treatment logged for {$batch['batch_code']}: {$med['item_name']} ({$medDose} " . ($med['unit_type'] === 'Weight' ? 'g' : 'ml') . ") on " . (!empty($input['log_date']) ? (string) $input['log_date'] : date('Y-m-d')) . ".",
                     'flock_insight'
                 );
             }
@@ -1689,7 +1689,7 @@ class FarmService
 
         $saleId = $this->db->insert('batch_sales', [
             'production_batch_id' => $batchId,
-            'sale_date' => $input['sale_date'] ?: date('Y-m-d'),
+            'sale_date' => !empty($input['sale_date']) ? (string) $input['sale_date'] : date('Y-m-d'),
             'buyer_name' => trim((string) ($input['buyer_name'] ?? 'Commercial Buyer')),
             'buyer_contact' => trim((string) ($input['buyer_contact'] ?? '')),
             'birds_sold' => $birdsSold,
@@ -2142,7 +2142,7 @@ class FarmService
             'category' => $category,
             'purchase_cost' => round($cost, 2),
             'useful_life_months' => $lifeMonths,
-            'acquisition_date' => $input['acquisition_date'] ?: date('Y-m-d'),
+            'acquisition_date' => !empty($input['acquisition_date']) ? (string) $input['acquisition_date'] : date('Y-m-d'),
             'notes' => trim((string) ($input['notes'] ?? '')),
         ]);
     }
