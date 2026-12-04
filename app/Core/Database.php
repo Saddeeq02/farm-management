@@ -156,6 +156,64 @@ class Database
         return is_string($raw) ? $raw : null;
     }
 
+    /**
+     * Upload a binary file (e.g. PDF) to Supabase Storage public bucket (or local public/assets/library/uploads fallback).
+     */
+    public function uploadPublicFile(string $bucket, string $objectPath, string $binaryContents, string $contentType = 'application/pdf'): string
+    {
+        $cleanPath = preg_replace('/[^A-Za-z0-9._\-\/]/', '_', ltrim($objectPath, '/'));
+        if ($this->usingSupabase) {
+            $headers = [
+                "apikey: {$this->supabaseKey}",
+                "Content-Type: {$contentType}",
+                'x-upsert: true',
+            ];
+            if (!str_starts_with($this->supabaseKey, 'sb_secret_')) {
+                $headers[] = "Authorization: Bearer {$this->supabaseKey}";
+            }
+            $url = "{$this->supabaseUrl}/storage/v1/object/" . rawurlencode($bucket) . "/{$cleanPath}";
+            if (function_exists('curl_init')) {
+                $ch = curl_init($url);
+                curl_setopt_array($ch, [
+                    CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_CUSTOMREQUEST => 'POST',
+                    CURLOPT_HTTPHEADER => $headers,
+                    CURLOPT_POSTFIELDS => $binaryContents,
+                    CURLOPT_TIMEOUT => 20,
+                ]);
+                $resp = curl_exec($ch);
+                $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                if ($code < 200 || $code >= 300) {
+                    throw new \RuntimeException('Supabase Storage upload failed (' . $code . '): ' . (string) $resp);
+                }
+            } else {
+                $ctx = stream_context_create([
+                    'http' => [
+                        'method' => 'POST',
+                        'header' => implode("\r\n", $headers) . "\r\n",
+                        'content' => $binaryContents,
+                        'timeout' => 20,
+                        'ignore_errors' => true,
+                    ],
+                ]);
+                $resp = @file_get_contents($url, false, $ctx);
+                $statusLine = $http_response_header[0] ?? '';
+                if (!preg_match('/\s2\d\d\s/', $statusLine)) {
+                    throw new \RuntimeException('Supabase Storage upload failed (' . $statusLine . '): ' . (string) $resp);
+                }
+            }
+            return "{$this->supabaseUrl}/storage/v1/object/public/" . rawurlencode($bucket) . "/{$cleanPath}";
+        }
+
+        $localDir = dirname(__DIR__, 2) . '/public/assets/library/uploads';
+        if (!is_dir($localDir)) {
+            @mkdir($localDir, 0775, true);
+        }
+        $dest = $localDir . '/' . basename($cleanPath);
+        file_put_contents($dest, $binaryContents);
+        return '/assets/library/uploads/' . basename($cleanPath);
+    }
+
     private function shouldBypassSupabaseCache(): bool
     {
         if (PHP_SAPI === 'cli') {

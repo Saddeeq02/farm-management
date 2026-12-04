@@ -329,6 +329,7 @@
               ['page' => 'inventory',  'label' => 'Inventory',  'icon' => 'fa-boxes-stacked', 'sub' => 'Feed & Vaccines'],
               ['page' => 'sales',      'label' => 'Sales',      'icon' => 'fa-receipt',        'sub' => 'Revenue & Orders'],
               ['page' => 'finance',    'label' => 'Finance',    'icon' => 'fa-scale-balanced', 'sub' => 'Assets & Whole P&L'],
+              ['page' => 'reports',    'label' => 'Reports & Library', 'icon' => 'fa-file-pdf', 'sub' => 'PDF Exports & Books'],
               ['page' => 'ai',         'label' => 'Farm AI',    'icon' => 'fa-robot',          'sub' => 'Vet Copilot'],
             ];
             $activePage = $currentPage ?? 'dashboard';
@@ -1642,7 +1643,7 @@
 
     // Instant All-Page Client Router & Background Prefetch Engine
     (function() {
-      const VALID_PAGES = ['dashboard', 'incubation', 'production', 'eggs', 'inventory', 'sales', 'finance', 'ai'];
+      const VALID_PAGES = ['dashboard', 'incubation', 'production', 'eggs', 'inventory', 'sales', 'finance', 'reports', 'ai'];
       window._bsPageCache = window._bsPageCache || {};
       window._bsInFlight = window._bsInFlight || {};
       let currentActivePage = '{{ $currentPage ?? 'dashboard' }}';
@@ -1838,7 +1839,7 @@
 
       // Background prefetch all remaining pages after initial render
       window.addEventListener('load', () => {
-        const priorityOrder = ['production', 'dashboard', 'incubation', 'inventory', 'layers', 'eggs', 'sales', 'finance', 'ai']
+        const priorityOrder = ['production', 'dashboard', 'incubation', 'inventory', 'eggs', 'sales', 'finance', 'reports', 'ai']
           .filter((p) => p !== currentActivePage);
 
         let idx = 0;

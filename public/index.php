@@ -112,7 +112,7 @@ if ($currentPage === 'layers' && $_SERVER['REQUEST_METHOD'] !== 'POST') {
     header('Location: /?page=eggs');
     exit;
 }
-$allowedPages = ['dashboard', 'incubation', 'eggs', 'inventory', 'production', 'sales', 'finance', 'ai'];
+$allowedPages = ['dashboard', 'incubation', 'eggs', 'inventory', 'production', 'sales', 'finance', 'reports', 'ai'];
 if (!in_array($currentPage, $allowedPages, true)) {
     $currentPage = 'dashboard';
 }
@@ -514,6 +514,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 header('Location: /?page=production');
                 exit;
 
+            case 'upload_library_pdf':
+                $farm->addResearchLibraryItem($_POST, $_FILES['pdf_file'] ?? null);
+                $setFlash('flash_success', 'PDF added to your Research & Veterinary Library.');
+                header('Location: /?page=reports&tab=library');
+                exit;
+
+            case 'delete_library_pdf':
+                $farm->deleteResearchLibraryItem((int) ($_POST['library_id'] ?? 0));
+                $setFlash('flash_success', 'Custom PDF removed from your Research Library.');
+                header('Location: /?page=reports&tab=library');
+                exit;
+
             case 'update_inventory_waste':
                 $farm->updateInventoryWaste((int) ($_POST['waste_id'] ?? 0), $_POST);
                 $setFlash('flash_success', 'Stock waste record updated and inventory balance resynced.');
@@ -548,22 +560,25 @@ $viewMap = [
     'production' => 'production.index',
     'sales' => 'sales.index',
     'finance' => 'finance.index',
+    'reports' => 'reports.index',
     'ai' => 'ai.index',
 ];
 
 if ($isPartialRequest) {
     $partialData = [
         'currentPage' => $currentPage,
-        'summary' => in_array($currentPage, ['dashboard', 'sales'], true) ? $farm->getExecutiveSummary() : [],
-        'incubationBatches' => in_array($currentPage, ['dashboard', 'incubation'], true) ? $farm->getIncubationBatchesEnriched() : [],
-        'inventoryItems' => in_array($currentPage, ['dashboard', 'inventory', 'layers', 'production', 'ai'], true) ? $farm->getInventoryItemsEnriched() : [],
-        'productionBatches' => in_array($currentPage, ['dashboard', 'production', 'sales'], true) ? $farm->getProductionBatchesEnriched() : [],
-        'layersOverview' => in_array($currentPage, ['layers', 'eggs'], true) ? $farm->getLayersOverview() : [],
-        'generalRent' => in_array($currentPage, ['inventory', 'production'], true) ? $farm->getGeneralRentMetrics() : [],
+        'summary' => in_array($currentPage, ['dashboard', 'sales', 'reports'], true) ? $farm->getExecutiveSummary() : [],
+        'incubationBatches' => in_array($currentPage, ['dashboard', 'incubation', 'reports'], true) ? $farm->getIncubationBatchesEnriched() : [],
+        'inventoryItems' => in_array($currentPage, ['dashboard', 'inventory', 'layers', 'production', 'reports', 'ai'], true) ? $farm->getInventoryItemsEnriched() : [],
+        'productionBatches' => in_array($currentPage, ['dashboard', 'production', 'sales', 'reports'], true) ? $farm->getProductionBatchesEnriched() : [],
+        'layersOverview' => in_array($currentPage, ['layers', 'eggs', 'reports'], true) ? $farm->getLayersOverview() : [],
+        'generalRent' => in_array($currentPage, ['inventory', 'production', 'reports'], true) ? $farm->getGeneralRentMetrics() : [],
         'autoFeedSettings' => $currentPage === 'production' ? $farm->getAutoFeedSettings() : [],
-        'generalExpenses' => $currentPage === 'inventory' ? $farm->getGeneralFarmExpenses() : [],
-        'inventoryWasteLogs' => $currentPage === 'inventory' ? $farm->getInventoryWasteLogs() : [],
-        'wholeFarmFinancials' => $currentPage === 'finance' ? $farm->getWholeFarmFinancials() : [],
+        'generalExpenses' => in_array($currentPage, ['inventory', 'reports'], true) ? $farm->getGeneralFarmExpenses() : [],
+        'inventoryWasteLogs' => in_array($currentPage, ['inventory', 'reports'], true) ? $farm->getInventoryWasteLogs() : [],
+        'wholeFarmFinancials' => in_array($currentPage, ['finance', 'reports'], true) ? $farm->getWholeFarmFinancials() : [],
+        'libraryItems' => $currentPage === 'reports' ? $farm->getResearchLibraryItems() : [],
+        'salesRecords' => $currentPage === 'reports' ? $db->getTable('batch_sales') : [],
         'reminders' => [],
         'aiChatHistory' => $currentPage === 'ai' ? $ai->getChatHistory() : [],
         'aiMemories' => $currentPage === 'ai' ? $farm->getAiMemories() : [],
@@ -591,12 +606,14 @@ $viewData = [
     'incubationBatches' => $farm->getIncubationBatchesEnriched(),
     'inventoryItems' => $farm->getInventoryItemsEnriched(),
     'productionBatches' => $farm->getProductionBatchesEnriched(),
-    'layersOverview' => in_array($currentPage, ['layers', 'eggs', 'finance'], true) ? $farm->getLayersOverview() : [],
-    'generalRent' => in_array($currentPage, ['inventory', 'production', 'finance'], true) ? $farm->getGeneralRentMetrics() : [],
+    'layersOverview' => in_array($currentPage, ['layers', 'eggs', 'finance', 'reports'], true) ? $farm->getLayersOverview() : [],
+    'generalRent' => in_array($currentPage, ['inventory', 'production', 'finance', 'reports'], true) ? $farm->getGeneralRentMetrics() : [],
     'autoFeedSettings' => $currentPage === 'production' ? $farm->getAutoFeedSettings() : [],
-    'generalExpenses' => in_array($currentPage, ['inventory', 'finance'], true) ? $farm->getGeneralFarmExpenses() : [],
-    'inventoryWasteLogs' => $currentPage === 'inventory' ? $farm->getInventoryWasteLogs() : [],
-    'wholeFarmFinancials' => $currentPage === 'finance' ? $farm->getWholeFarmFinancials() : [],
+    'generalExpenses' => in_array($currentPage, ['inventory', 'finance', 'reports'], true) ? $farm->getGeneralFarmExpenses() : [],
+    'inventoryWasteLogs' => in_array($currentPage, ['inventory', 'reports'], true) ? $farm->getInventoryWasteLogs() : [],
+    'wholeFarmFinancials' => in_array($currentPage, ['finance', 'reports'], true) ? $farm->getWholeFarmFinancials() : [],
+    'libraryItems' => $currentPage === 'reports' ? $farm->getResearchLibraryItems() : [],
+    'salesRecords' => $currentPage === 'reports' ? $db->getTable('batch_sales') : [],
     'reminders' => $farm->getActiveReminders(),
     'aiChatHistory' => $ai->getChatHistory(),
     'aiMemories' => $currentPage === 'ai' ? $farm->getAiMemories() : [],

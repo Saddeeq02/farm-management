@@ -3966,5 +3966,156 @@ class FarmService
         }
         $this->db->setSetting('manager_password_hash', password_hash($newPassword, PASSWORD_DEFAULT));
     }
+
+    // =========================================================================
+    // RESEARCH & VETERINARY PDF LIBRARY
+    // =========================================================================
+
+    public function getResearchLibraryItems(): array
+    {
+        $builtIn = [
+            [
+                'id' => 'builtin-1',
+                'is_builtin' => true,
+                'title' => 'From Poult to Profit — The Ultimate Turkey Production Guide',
+                'author' => 'Dr. Kosiella Veterinary Series',
+                'category' => 'Turkeys',
+                'size_label' => '3.1 MB',
+                'description' => 'Complete 28% CP poult nutrition, hover brooding temperatures, Blackhead (Histomoniasis) prevention, vaccination & commercial turkey profitability.',
+                'pdf_url' => '/assets/library/from-poult-to-profit-turkey-guide.pdf',
+                'added_date' => '2026-11-11',
+            ],
+            [
+                'id' => 'builtin-2',
+                'is_builtin' => true,
+                'title' => 'Poultry Starter Toolkit — Rainy Season Special Edition',
+                'author' => 'Dr. Kosiella Veterinary Series',
+                'category' => 'Poultry & Broilers',
+                'size_label' => '6.0 MB',
+                'description' => 'Brooding checklist, wet litter coccidiosis control, ridge ventilation vs curtains, aflatoxin prevention, and Day 1–42 vaccination schedules.',
+                'pdf_url' => '/assets/library/poultry-starter-toolkit-rainy-season.pdf',
+                'added_date' => '2026-11-11',
+            ],
+            [
+                'id' => 'builtin-3',
+                'is_builtin' => true,
+                'title' => "The Farmer's Veterinary Clinical & Health Management Handbook",
+                'author' => 'Dr. Salisu Hassan Dango / Veterinary Clinical Edition',
+                'category' => 'Veterinary & Clinical',
+                'size_label' => '543 KB',
+                'description' => 'Field drug dosing formulas, antibiotic stewardship, 24-hour pre/post live-vaccine rules, withdrawal periods, and practical flock diagnostics.',
+                'pdf_url' => '/assets/library/farmers-veterinary-clinical-health-handbook.pdf',
+                'added_date' => '2026-11-15',
+            ],
+            [
+                'id' => 'builtin-4',
+                'is_builtin' => true,
+                'title' => 'MSD Veterinary Clinical Practical Procedures — Field Handbook',
+                'author' => 'MSD Veterinary Consult',
+                'category' => 'Veterinary & Clinical',
+                'size_label' => '194 KB',
+                'description' => 'Priority poultry disease differentials (Newcastle, Avian Influenza, Gumboro, Infectious Bronchitis, Coccidiosis, CRD, Salmonellosis) & field procedures.',
+                'pdf_url' => '/assets/library/msd-veterinary-clinical-procedures-handbook.pdf',
+                'added_date' => '2026-11-15',
+            ],
+            [
+                'id' => 'builtin-5',
+                'is_builtin' => true,
+                'title' => 'Poultry Farming Success — Enhanced Edition',
+                'author' => 'Commercial Poultry Production Reference',
+                'category' => 'Poultry & Broilers',
+                'size_label' => '1.0 MB',
+                'description' => 'Broiler growth optimization, slow-growth troubleshooting, feed conversion ratio (FCR) control, layer hen-day % management, and biosecurity.',
+                'pdf_url' => '/assets/library/poultry-farming-success-enhanced.pdf',
+                'added_date' => '2026-11-15',
+            ],
+            [
+                'id' => 'builtin-6',
+                'is_builtin' => true,
+                'title' => 'Goat Farming Handbook — Premium Edition',
+                'author' => 'Mixed Livestock Research Library',
+                'category' => 'Mixed Livestock',
+                'size_label' => '1.9 MB',
+                'description' => 'Daily dry-matter (DM) ration formulation, mineral safety, PPR & foot-rot protocols, housing design, and mixed-enterprise livestock management.',
+                'pdf_url' => '/assets/library/goat-farming-handbook-premium.pdf',
+                'added_date' => '2026-11-15',
+            ],
+        ];
+
+        $customRows = $this->db->getTable('research_library_items');
+        usort($customRows, fn($a, $b) => ((int) ($b['id'] ?? 0)) <=> ((int) ($a['id'] ?? 0)));
+        $customFormatted = [];
+        foreach ($customRows as $cr) {
+            $customFormatted[] = [
+                'id' => (int) ($cr['id'] ?? 0),
+                'is_builtin' => false,
+                'title' => (string) ($cr['title'] ?? 'Uploaded PDF Document'),
+                'author' => (string) ($cr['author'] ?? 'Uploaded Reference'),
+                'category' => (string) ($cr['category'] ?? 'Research & Custom'),
+                'size_label' => (string) ($cr['size_label'] ?? 'PDF'),
+                'description' => (string) ($cr['description'] ?? ''),
+                'pdf_url' => (string) ($cr['pdf_url'] ?? ''),
+                'added_date' => (string) ($cr['added_date'] ?? date('Y-m-d')),
+            ];
+        }
+
+        return array_merge($customFormatted, $builtIn);
+    }
+
+    public function addResearchLibraryItem(array $input, ?array $uploadedFile = null): int
+    {
+        $title = trim((string) ($input['title'] ?? ''));
+        $author = trim((string) ($input['author'] ?? '')) ?: 'Farm Research Library';
+        $category = trim((string) ($input['category'] ?? '')) ?: 'Veterinary & Clinical';
+        $description = trim((string) ($input['description'] ?? ''));
+        $pdfUrl = trim((string) ($input['pdf_url'] ?? ''));
+        $sizeLabel = 'External PDF';
+
+        if ($uploadedFile !== null && isset($uploadedFile['error']) && (int) $uploadedFile['error'] === UPLOAD_ERR_OK && !empty($uploadedFile['tmp_name'])) {
+            $origName = (string) ($uploadedFile['name'] ?? 'document.pdf');
+            $ext = strtolower((string) pathinfo($origName, PATHINFO_EXTENSION));
+            if ($ext !== 'pdf') {
+                throw new InvalidArgumentException('Only PDF files (.pdf) can be uploaded to the Research Library.');
+            }
+            $bytes = (string) file_get_contents((string) $uploadedFile['tmp_name']);
+            $len = strlen($bytes);
+            if ($len <= 0) {
+                throw new InvalidArgumentException('Uploaded PDF file is empty.');
+            }
+            $sizeLabel = $len >= 1048576
+                ? (round($len / 1048576, 1) . ' MB')
+                : (max(1, (int) round($len / 1024)) . ' KB');
+            $safeSlug = preg_replace('/[^A-Za-z0-9._\-]/', '_', pathinfo($origName, PATHINFO_FILENAME));
+            $objName = date('Ymd_His') . '_' . substr(md5($origName . microtime()), 0, 6) . '_' . $safeSlug . '.pdf';
+            $pdfUrl = $this->db->uploadPublicFile('farm-library', $objName, $bytes, 'application/pdf');
+            if ($title === '') {
+                $title = str_replace(['_', '-'], ' ', pathinfo($origName, PATHINFO_FILENAME));
+            }
+        }
+
+        if ($pdfUrl === '') {
+            throw new InvalidArgumentException('Please choose a PDF file to upload or paste a valid PDF URL.');
+        }
+        if ($title === '') {
+            $title = 'Research PDF Document';
+        }
+
+        return $this->db->insert('research_library_items', [
+            'title' => $title,
+            'author' => $author,
+            'category' => $category,
+            'size_label' => $sizeLabel,
+            'description' => $description,
+            'pdf_url' => $pdfUrl,
+            'added_date' => date('Y-m-d'),
+        ]);
+    }
+
+    public function deleteResearchLibraryItem(int $id): void
+    {
+        if ($id > 0) {
+            $this->db->delete('research_library_items', $id);
+        }
+    }
 }
 
