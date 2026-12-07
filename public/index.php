@@ -227,6 +227,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 header('Location: /?page=incubation');
                 exit;
 
+            case 'update_candling_log':
+                $farm->updateCandlingLog((int) ($_POST['candling_log_id'] ?? 0), $_POST);
+                $setFlash('flash_success', 'Candling inspection updated and viable egg counts recalculated.');
+                header('Location: /?page=incubation');
+                exit;
+
+            case 'delete_candling_log':
+                $farm->deleteCandlingLog((int) ($_POST['candling_log_id'] ?? 0));
+                $setFlash('flash_success', 'Candling inspection deleted and viable egg counts restored.');
+                header('Location: /?page=incubation');
+                exit;
+
             case 'record_hatch_breakout':
                 $farm->recordHatchBreakout($_POST);
                 $setFlash('flash_success', 'Final hatch breakout recorded. Fertility %, Hatchability %, and Initial Cost per Chick computed.');

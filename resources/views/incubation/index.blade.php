@@ -358,6 +358,7 @@
                                         <th class="pb-2 text-right">Early Death</th>
                                         <th class="pb-2 text-right">Cracked</th>
                                         <th class="pb-2 text-right">DIS</th>
+                                        <th class="pb-2 text-right">Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody class="divide-y divide-slate-200/50 dark:divide-slate-800/60 font-mono">
@@ -369,10 +370,28 @@
                                             <td class="py-2 text-right text-slate-800 dark:text-slate-200">{{ $log['early_deaths'] }}</td>
                                             <td class="py-2 text-right text-slate-800 dark:text-slate-200">{{ $log['cracked'] }}</td>
                                             <td class="py-2 text-right font-bold text-rose-600 dark:text-rose-400">{{ $log['dead_in_shell'] }}</td>
+                                            <td class="py-2 text-right whitespace-nowrap">
+                                                <button type="button"
+                                                        onclick="openEditCandlingModal({{ (int)$log['id'] }}, '{{ addslashes($ib['batch_code']) }}', '{{ addslashes($log['log_date'] ?? '') }}', '{{ addslashes($log['milestone'] ?? 'Daily Inspection') }}', {{ (int)$log['infertiles'] }}, {{ (int)$log['early_deaths'] }}, {{ (int)$log['cracked'] }}, {{ (int)$log['dead_in_shell'] }}, '{{ addslashes($log['notes'] ?? '') }}')"
+                                                        class="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-400 text-[10px] font-bold transition cursor-pointer mr-1"
+                                                        title="Edit Candling Log">
+                                                    <i class="fa-solid fa-pen"></i>
+                                                </button>
+                                                <form method="POST" action="/?page=incubation" class="inline" onsubmit="return confirm('Delete this candling inspection from {{ addslashes($log['log_date'] ?? '') }}? Viable eggs will be recalculated automatically.');">
+                                                    @csrf
+                                                    <input type="hidden" name="action" value="delete_candling_log">
+                                                    <input type="hidden" name="candling_log_id" value="{{ (int)$log['id'] }}">
+                                                    <button type="submit"
+                                                            class="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 text-[10px] font-bold transition cursor-pointer"
+                                                            title="Delete Candling Log">
+                                                        <i class="fa-solid fa-trash"></i>
+                                                    </button>
+                                                </form>
+                                            </td>
                                         </tr>
                                     @empty
                                         <tr>
-                                            <td colspan="6" class="py-3 text-center font-sans text-slate-500 dark:text-slate-400">No candling inspections logged yet.</td>
+                                            <td colspan="7" class="py-3 text-center font-sans text-slate-500 dark:text-slate-400">No candling inspections logged yet.</td>
                                         </tr>
                                     @endforelse
                                 </tbody>
@@ -783,5 +802,95 @@ function openEditIncBatchModal(batchId) {
         </form>
     </div>
 </div>
+
+<!-- EDIT CANDLING LOG MODAL -->
+<div id="editCandlingLogModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm opacity-0 transition-opacity duration-200">
+    <div id="editCandlingLogModalBox" class="glass-card rounded-3xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-amber-500/40 transform scale-95 transition-transform duration-200">
+        <div class="flex items-center justify-between pb-3 mb-4 border-b border-slate-200/20 dark:border-slate-800">
+            <div>
+                <h3 class="text-sm font-extrabold text-slate-900 dark:text-white">Edit Candling Inspection</h3>
+                <p id="editCandlingBatchLabel" class="text-[11px] font-mono text-amber-500"></p>
+            </div>
+            <button type="button" onclick="closeModal('editCandlingLogModal')" class="w-8 h-8 rounded-xl bg-slate-200/60 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 flex items-center justify-center cursor-pointer">
+                <i class="fa-solid fa-xmark text-xs"></i>
+            </button>
+        </div>
+
+        <form method="POST" action="/?page=incubation" class="space-y-3 text-xs">
+            @csrf
+            <input type="hidden" name="action" value="update_candling_log">
+            <input type="hidden" name="candling_log_id" id="editCandlingLogId" value="">
+
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Inspection Date</label>
+                    <input type="date" name="log_date" id="editCandlingDate" required
+                           class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 text-slate-900 dark:text-white px-3 py-2 font-mono">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Milestone</label>
+                    <input type="text" name="milestone" id="editCandlingMilestone" required
+                           class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 text-slate-900 dark:text-white px-3 py-2">
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Infertile (Clear)</label>
+                    <input type="number" min="0" name="infertiles" id="editCandlingInfertiles" required
+                           class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 text-slate-900 dark:text-white px-3 py-2 font-mono">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Early Deaths</label>
+                    <input type="number" min="0" name="early_deaths" id="editCandlingEarlyDeaths" required
+                           class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 text-slate-900 dark:text-white px-3 py-2 font-mono">
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Cracked</label>
+                    <input type="number" min="0" name="cracked" id="editCandlingCracked" required
+                           class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 text-slate-900 dark:text-white px-3 py-2 font-mono">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-medium text-rose-600 dark:text-rose-400 mb-1">Dead-in-Shell (DIS)</label>
+                    <input type="number" min="0" name="dead_in_shell" id="editCandlingDis" required
+                           class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 text-rose-600 dark:text-rose-400 px-3 py-2 font-mono font-bold">
+                </div>
+            </div>
+
+            <div>
+                <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Notes</label>
+                <input type="text" name="notes" id="editCandlingNotes"
+                       class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 text-slate-900 dark:text-white px-3 py-2">
+            </div>
+
+            <div class="pt-2 flex items-center justify-end gap-2.5">
+                <button type="button" onclick="closeModal('editCandlingLogModal')" class="px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer">
+                    Cancel
+                </button>
+                <button type="submit" class="px-5 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-mono font-bold shadow-md cursor-pointer">
+                    Save Inspection
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+function openEditCandlingModal(id, batchCode, logDate, milestone, infertiles, earlyDeaths, cracked, dis, notes) {
+    document.getElementById('editCandlingLogId').value = id;
+    document.getElementById('editCandlingBatchLabel').textContent = batchCode;
+    document.getElementById('editCandlingDate').value = logDate || '';
+    document.getElementById('editCandlingMilestone').value = milestone || 'Daily Inspection';
+    document.getElementById('editCandlingInfertiles').value = infertiles;
+    document.getElementById('editCandlingEarlyDeaths').value = earlyDeaths;
+    document.getElementById('editCandlingCracked').value = cracked;
+    document.getElementById('editCandlingDis').value = dis;
+    document.getElementById('editCandlingNotes').value = notes || '';
+    openModal('editCandlingLogModal');
+}
+</script>
 @endsection
 

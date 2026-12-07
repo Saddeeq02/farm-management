@@ -1832,9 +1832,30 @@
         }
       });
 
-      // Clear page cache whenever a form is submitted so post-redirect data is always fresh
-      document.addEventListener('submit', () => {
+      // Clear page cache & prevent accidental double-submit on all POST forms
+      document.addEventListener('submit', (e) => {
         window._bsPageCache = {};
+        const form = e.target;
+        if (!form || form.tagName !== 'FORM') return;
+        const method = (form.getAttribute('method') || 'GET').toUpperCase();
+        if (method !== 'POST' || form.dataset.allowMultiSubmit === '1') return;
+        if (e.defaultPrevented) return;
+        if (form.dataset.bsSubmitting === '1') {
+          e.preventDefault();
+          return;
+        }
+        form.dataset.bsSubmitting = '1';
+        form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach((btn) => {
+          btn.disabled = true;
+          btn.classList.add('opacity-60', 'pointer-events-none');
+        });
+        setTimeout(() => {
+          form.dataset.bsSubmitting = '0';
+          form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach((btn) => {
+            btn.disabled = false;
+            btn.classList.remove('opacity-60', 'pointer-events-none');
+          });
+        }, 8000);
       });
 
       // Background prefetch all remaining pages after initial render

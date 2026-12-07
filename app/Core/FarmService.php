@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Core;
 
+use InvalidArgumentException;
 use RuntimeException;
 
 class FarmService
@@ -1109,6 +1110,21 @@ class FarmService
                 $totalEggs += max(1, (int) ($ab['eggs_set'] ?? 1));
             }
             $batchCount = count($activeBatches);
+
+            // Prevent duplicate shared expense submission on the same date with same type, description & total amount
+            $existingSharedSum = 0.0;
+            $expectedPrefix = strtolower($baseDesc . " (shared across {$batchCount} active batches");
+            foreach ($this->db->getTable('incubation_expenses') as $ex) {
+                if (($ex['date'] ?? '') === $expDate
+                    && strtolower((string) ($ex['expense_type'] ?? '')) === $type
+                    && str_starts_with(strtolower((string) ($ex['description'] ?? '')), $expectedPrefix)) {
+                    $existingSharedSum += (float) ($ex['amount'] ?? 0);
+                }
+            }
+            if ($amount > 0 && abs(round($existingSharedSum, 2) - $amount) < 0.02) {
+                throw new InvalidArgumentException("Duplicate blocked: a shared {$type} expense of ₦" . number_format($amount, 2) . " ({$baseDesc}) was already recorded on {$expDate}.");
+            }
+
             $remAmount = $amount;
             $remGas = $gasWeight;
             $lastId = 0;
@@ -1137,6 +1153,15 @@ class FarmService
             throw new RuntimeException('Selected Incubation Batch does not exist.');
         }
 
+        foreach ($this->db->where('incubation_expenses', 'incubation_batch_id', $batchId) as $ex) {
+            if (($ex['date'] ?? '') === $expDate
+                && strtolower((string) ($ex['expense_type'] ?? '')) === $type
+                && abs((float) ($ex['amount'] ?? 0) - $amount) < 0.01
+                && strtolower(trim((string) ($ex['description'] ?? ''))) === strtolower($baseDesc)) {
+                throw new InvalidArgumentException("Duplicate blocked: identical {$type} expense of ₦" . number_format($amount, 2) . " already exists for this batch on {$expDate}.");
+            }
+        }
+
         return $this->db->insert('incubation_expenses', [
             'incubation_batch_id' => $batchId,
             'expense_type' => $type,
@@ -1150,23 +1175,105 @@ class FarmService
     public function addCandlingLog(array $input): int
     {
         $batchId = (int) ($input['incubation_batch_id'] ?? 0);
-        if (!$this->db->findById('incubation_batches', $batchId)) {
+        $batch = $this->db->findById('incubation_batches', $batchId);
+        if (!$batch) {
             throw new RuntimeException('Selected Incubation Batch does not exist.');
+        }
+
+        $logDate = !empty($input['log_date']) ? (string) $input['log_date'] : date('Y-m-d');
+        $milestone = trim((string) ($input['milestone'] ?? 'Daily Inspection')) ?: 'Daily Inspection';
+        $infertiles = max(0, (int) ($input['infertiles'] ?? 0));
+        $earlyDeaths = max(0, (int) ($input['early_deaths'] ?? 0));
+        $cracked = max(0, (int) ($input['cracked'] ?? 0));
+        $dis = max(0, (int) ($input['dead_in_shell'] ?? 0));
+
+        $existingLogs = $this->db->where('incubation_daily_logs', 'incubation_batch_id', $batchId);
+        $alreadyRemoved = 0;
+        foreach ($existingLogs as $el) {
+            if (($el['log_date'] ?? '') === $logDate
+                && strtolower(trim((string) ($el['milestone'] ?? 'Daily Inspection'))) === strtolower($milestone)) {
+                throw new InvalidArgumentException("Duplicate blocked: a '{$milestone}' candling log already exists for {$batch['batch_code']} on {$logDate}. Please use the Edit button on that row instead.");
+            }
+            $alreadyRemoved += (int) ($el['infertiles'] ?? 0) + (int) ($el['early_deaths'] ?? 0) + (int) ($el['cracked'] ?? 0) + (int) ($el['dead_in_shell'] ?? 0);
+        }
+
+        $newRemoved = $infertiles + $earlyDeaths + $cracked + $dis;
+        $eggsSet = max(1, (int) ($batch['eggs_set'] ?? 1));
+        if (($alreadyRemoved + $newRemoved) > $eggsSet) {
+            $maxAllowed = max(0, $eggsSet - $alreadyRemoved);
+            throw new InvalidArgumentException("Cannot remove {$newRemoved} eggs: only {$maxAllowed} viable egg(s) remain out of {$eggsSet} eggs set in {$batch['batch_code']}.");
         }
 
         return $this->db->insert('incubation_daily_logs', [
             'incubation_batch_id' => $batchId,
-            'log_date' => !empty($input['log_date']) ? (string) $input['log_date'] : date('Y-m-d'),
+            'log_date' => $logDate,
             'stage' => trim((string) ($input['stage'] ?? 'Setter')),
-            'milestone' => trim((string) ($input['milestone'] ?? 'Daily Inspection')),
+            'milestone' => $milestone,
             'temperature_c' => (float) ($input['temperature_c'] ?? 37.5),
             'humidity_pct' => (float) ($input['humidity_pct'] ?? 58.0),
-            'infertiles' => max(0, (int) ($input['infertiles'] ?? 0)),
-            'early_deaths' => max(0, (int) ($input['early_deaths'] ?? 0)),
-            'cracked' => max(0, (int) ($input['cracked'] ?? 0)),
-            'dead_in_shell' => max(0, (int) ($input['dead_in_shell'] ?? 0)),
+            'infertiles' => $infertiles,
+            'early_deaths' => $earlyDeaths,
+            'cracked' => $cracked,
+            'dead_in_shell' => $dis,
             'notes' => trim((string) ($input['notes'] ?? '')),
         ]);
+    }
+
+    public function updateCandlingLog(int $logId, array $input): void
+    {
+        $old = $this->db->findById('incubation_daily_logs', $logId);
+        if (!$old) {
+            throw new InvalidArgumentException('Candling log record not found.');
+        }
+        $batchId = (int) ($old['incubation_batch_id'] ?? 0);
+        $batch = $this->db->findById('incubation_batches', $batchId);
+        if (!$batch) {
+            throw new RuntimeException('Parent Incubation Batch not found.');
+        }
+
+        $logDate = !empty($input['log_date']) ? (string) $input['log_date'] : (string) ($old['log_date'] ?? date('Y-m-d'));
+        $milestone = trim((string) ($input['milestone'] ?? ($old['milestone'] ?? 'Daily Inspection'))) ?: 'Daily Inspection';
+        $infertiles = max(0, (int) ($input['infertiles'] ?? 0));
+        $earlyDeaths = max(0, (int) ($input['early_deaths'] ?? 0));
+        $cracked = max(0, (int) ($input['cracked'] ?? 0));
+        $dis = max(0, (int) ($input['dead_in_shell'] ?? 0));
+
+        $otherRemoved = 0;
+        foreach ($this->db->where('incubation_daily_logs', 'incubation_batch_id', $batchId) as $el) {
+            if ((int) ($el['id'] ?? 0) === $logId) {
+                continue;
+            }
+            if (($el['log_date'] ?? '') === $logDate
+                && strtolower(trim((string) ($el['milestone'] ?? 'Daily Inspection'))) === strtolower($milestone)) {
+                throw new InvalidArgumentException("Duplicate blocked: another '{$milestone}' log already exists for {$batch['batch_code']} on {$logDate}.");
+            }
+            $otherRemoved += (int) ($el['infertiles'] ?? 0) + (int) ($el['early_deaths'] ?? 0) + (int) ($el['cracked'] ?? 0) + (int) ($el['dead_in_shell'] ?? 0);
+        }
+
+        $newRemoved = $infertiles + $earlyDeaths + $cracked + $dis;
+        $eggsSet = max(1, (int) ($batch['eggs_set'] ?? 1));
+        if (($otherRemoved + $newRemoved) > $eggsSet) {
+            $maxAllowed = max(0, $eggsSet - $otherRemoved);
+            throw new InvalidArgumentException("Cannot save {$newRemoved} removed eggs: at most {$maxAllowed} egg(s) can be removed for {$batch['batch_code']}.");
+        }
+
+        $this->db->update('incubation_daily_logs', $logId, [
+            'log_date' => $logDate,
+            'milestone' => $milestone,
+            'infertiles' => $infertiles,
+            'early_deaths' => $earlyDeaths,
+            'cracked' => $cracked,
+            'dead_in_shell' => $dis,
+            'notes' => trim((string) ($input['notes'] ?? ($old['notes'] ?? ''))),
+        ]);
+    }
+
+    public function deleteCandlingLog(int $logId): void
+    {
+        if ($logId <= 0 || !$this->db->findById('incubation_daily_logs', $logId)) {
+            throw new InvalidArgumentException('Candling log record not found.');
+        }
+        $this->db->delete('incubation_daily_logs', $logId);
     }
 
     public function recordHatchBreakout(array $input): int
@@ -1402,12 +1509,25 @@ class FarmService
 
     public function addGeneralFarmExpense(array $input): int
     {
-        $amount = max(0.01, (float) ($input['amount'] ?? 0));
+        $amount = round(max(0.01, (float) ($input['amount'] ?? 0)), 2);
+        $expDate = !empty($input['expense_date']) ? (string) $input['expense_date'] : date('Y-m-d');
+        $category = trim((string) ($input['category'] ?? 'Generator Fuel'));
+        $description = trim((string) ($input['description'] ?? 'General Farm Expense'));
+
+        foreach ($this->db->getTable('general_farm_expenses') as $ge) {
+            if (($ge['expense_date'] ?? '') === $expDate
+                && strtolower(trim((string) ($ge['category'] ?? ''))) === strtolower($category)
+                && abs((float) ($ge['amount'] ?? 0) - $amount) < 0.01
+                && strtolower(trim((string) ($ge['description'] ?? ''))) === strtolower($description)) {
+                throw new InvalidArgumentException("Duplicate blocked: identical general expense '{$description}' of ₦" . number_format($amount, 2) . " already exists on {$expDate}.");
+            }
+        }
+
         return $this->db->insert('general_farm_expenses', [
-            'expense_date' => !empty($input['expense_date']) ? $input['expense_date'] : date('Y-m-d'),
-            'category' => trim((string) ($input['category'] ?? 'Generator Fuel')),
-            'description' => trim((string) ($input['description'] ?? 'General Farm Expense')),
-            'amount' => round($amount, 2),
+            'expense_date' => $expDate,
+            'category' => $category,
+            'description' => $description,
+            'amount' => $amount,
         ]);
     }
 
@@ -1499,11 +1619,47 @@ class FarmService
 
         $mortality = max(0, (int) ($input['mortality_count'] ?? 0));
         $waterLiters = round(max(0.0, (float) ($input['water_liters'] ?? 0)), 4);
+        $logDate = !empty($input['log_date']) ? (string) $input['log_date'] : date('Y-m-d');
 
         // Feed consumption & spilled/wasted feed (in grams)
         $feedItemId = !empty($input['feed_item_id']) ? (int) $input['feed_item_id'] : null;
         $feedGrams = round(max(0.0, (float) ($input['feed_grams'] ?? 0)), 4);
         $wastedFeedGrams = round(max(0.0, (float) ($input['wasted_feed_grams'] ?? 0)), 4);
+        $laborCostCheck = max(0.0, (float) ($input['labor_cost'] ?? 0));
+        $sanitationCostCheck = max(0.0, (float) ($input['sanitation_cost'] ?? 0));
+        $waterOtherCostCheck = max(0.0, (float) ($input['water_other_cost'] ?? 0));
+        $goodEggsCheck = max(0, (int) ($input['good_eggs'] ?? 0));
+        $crackedEggsCheck = max(0, (int) ($input['cracked_eggs'] ?? 0));
+        $notesCheck = trim((string) ($input['notes'] ?? ''));
+
+        // Prevent identical duplicate daily log submission on the same batch & date before deducting stock
+        $preMedDose = 0.0;
+        if (!empty($input['med_items']) && is_array($input['med_items'])) {
+            $mdMap = isset($input['med_doses']) && is_array($input['med_doses']) ? $input['med_doses'] : [];
+            foreach ($input['med_items'] as $rId) {
+                $preMedDose += round(max(0.0, (float) ($mdMap[(int) $rId] ?? $mdMap[(string) $rId] ?? 0)), 4);
+            }
+        } else {
+            $preMedDose = round(max(0.0, (float) ($input['med_dose_g_ml'] ?? 0)), 4);
+        }
+        foreach ($this->db->where('production_daily_logs', 'production_batch_id', $batchId) as $pl) {
+            if (($pl['log_date'] ?? '') === $logDate
+                && (int) ($pl['mortality_count'] ?? 0) === $mortality
+                && (int) ($pl['good_eggs'] ?? 0) === $goodEggsCheck
+                && (int) ($pl['cracked_eggs'] ?? 0) === $crackedEggsCheck
+                && (int) ($pl['feed_item_id'] ?? 0) === (int) ($feedItemId ?? 0)
+                && abs((float) ($pl['feed_grams'] ?? 0) - $feedGrams) < 0.01
+                && abs((float) ($pl['wasted_feed_grams'] ?? 0) - $wastedFeedGrams) < 0.01
+                && abs((float) ($pl['water_liters'] ?? 0) - $waterLiters) < 0.01
+                && abs((float) ($pl['med_dose_g_ml'] ?? 0) - $preMedDose) < 0.01
+                && abs((float) ($pl['labor_cost'] ?? 0) - $laborCostCheck) < 0.01
+                && abs((float) ($pl['sanitation_cost'] ?? 0) - $sanitationCostCheck) < 0.01
+                && abs((float) ($pl['water_other_cost'] ?? 0) - $waterOtherCostCheck) < 0.01
+                && strtolower(trim((string) ($pl['notes'] ?? ''))) === strtolower($notesCheck)) {
+                throw new InvalidArgumentException("Duplicate blocked: an identical daily telemetry log already exists for {$batch['batch_code']} on {$logDate}.");
+            }
+        }
+
         $feedCostCalculated = 0.0;
         $wastedFeedCost = 0.0;
 
@@ -1672,6 +1828,18 @@ class FarmService
         }
 
         $unitPrice = max(0.0, (float) ($input['unit_price'] ?? 0));
+        $saleDate = !empty($input['sale_date']) ? (string) $input['sale_date'] : date('Y-m-d');
+        $buyerName = trim((string) ($input['buyer_name'] ?? 'Commercial Buyer')) ?: 'Commercial Buyer';
+
+        foreach ($existingSales as $es) {
+            if (($es['sale_date'] ?? '') === $saleDate
+                && strtolower(trim((string) ($es['buyer_name'] ?? ''))) === strtolower($buyerName)
+                && (int) ($es['birds_sold'] ?? 0) === $birdsSold
+                && abs((float) ($es['unit_price'] ?? 0) - $unitPrice) < 0.01) {
+                throw new InvalidArgumentException("Duplicate sale blocked: {$birdsSold} bird(s) sold to {$buyerName} at ₦" . number_format($unitPrice, 2) . " already exists for {$batch['batch_code']} on {$saleDate}.");
+            }
+        }
+
         $totalAmount = round($birdsSold * $unitPrice, 2);
         $rawStatus = in_array($input['payment_status'] ?? '', ['Paid', 'Partial', 'Pending'], true)
             ? $input['payment_status']
@@ -3209,13 +3377,24 @@ class FarmService
         $isLayer = $source && ($source['source_type'] ?? '') === 'layer';
         $isProd = $source && ($source['source_type'] ?? '') === 'production';
 
+        $saleDate = !empty($input['sale_date']) ? (string) $input['sale_date'] : date('Y-m-d');
+        $buyerName = trim((string) ($input['buyer_name'] ?? 'Walk-in Buyer')) ?: 'Walk-in Buyer';
+        foreach ($this->db->getTable('egg_sales') as $exs) {
+            if (($exs['sale_date'] ?? '') === $saleDate
+                && strtolower(trim((string) ($exs['buyer_name'] ?? ''))) === strtolower($buyerName)
+                && (int) ($exs['total_eggs'] ?? 0) === $totalEggs
+                && abs((float) ($exs['total_amount'] ?? 0) - $totalAmount) < 0.01) {
+                throw new InvalidArgumentException("Duplicate egg sale blocked: {$totalEggs} egg(s) to {$buyerName} for ₦" . number_format($totalAmount, 2) . " already exists on {$saleDate}.");
+            }
+        }
+
         $saleId = $this->db->insert('egg_sales', [
             'source_key' => $source ? $source['source_key'] : null,
             'source_type' => $source ? $source['source_type'] : 'combined',
             'layer_flock_id' => $isLayer ? (int) $source['source_id'] : null,
             'production_batch_id' => $isProd ? (int) $source['source_id'] : null,
-            'sale_date' => !empty($input['sale_date']) ? (string) $input['sale_date'] : date('Y-m-d'),
-            'buyer_name' => trim((string) ($input['buyer_name'] ?? 'Walk-in Buyer')) ?: 'Walk-in Buyer',
+            'sale_date' => $saleDate,
+            'buyer_name' => $buyerName,
             'buyer_phone' => trim((string) ($input['buyer_phone'] ?? '')),
             'unit_mode' => $unitMode,
             'quantity' => round($qty, 2),
@@ -3633,6 +3812,14 @@ class FarmService
             : round($rawQty, 4);
         $addedCost = round(max(0.0, (float) ($input['restock_cost'] ?? 0)), 2);
         $restockDate = !empty($input['restock_date']) ? (string) $input['restock_date'] : date('Y-m-d');
+
+        foreach ($this->db->where('inventory_restock_logs', 'inventory_item_id', $itemId) as $rl) {
+            if (($rl['restock_date'] ?? '') === $restockDate
+                && abs((float) ($rl['added_quantity_base'] ?? 0) - $addedBaseQty) < 0.01
+                && abs((float) ($rl['amount_paid'] ?? 0) - $addedCost) < 0.01) {
+                throw new InvalidArgumentException("Duplicate restock blocked: identical restock for {$item['item_name']} on {$restockDate} already exists.");
+            }
+        }
 
         $oldRemQty = max(0.0, (float) ($item['total_quantity_g_or_ml'] ?? 0));
         $oldInitQty = max($oldRemQty, (float) ($item['initial_quantity_g_or_ml'] ?? $oldRemQty));
