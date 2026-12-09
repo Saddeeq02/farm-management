@@ -14,7 +14,7 @@
             </div>
             <div>
                 <h2 class="text-base font-extrabold text-slate-900 dark:text-white">Inventory, Base-Unit Costing &amp; General Farm Rent</h2>
-                <p class="text-xs text-slate-500 dark:text-slate-300">Manage feed &amp; vaccine stock in grams/ml and set annual farm rent shared daily across all live chickens.</p>
+                <p class="text-xs text-slate-500 dark:text-slate-300">Manage feed, medication &amp; water stock in grams/ml and set annual farm rent shared daily across all live chickens.</p>
             </div>
         </div>
         <a href="/?page=dashboard" class="px-3.5 py-1.5 rounded-xl bg-slate-200/80 dark:bg-slate-800/80 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-mono font-semibold border border-slate-300 dark:border-slate-700 transition-all flex items-center gap-1.5">
@@ -171,12 +171,13 @@
                     </div>
                     <div>
                         <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Inventory Category</label>
-                        <select name="category" id="invCategory" onchange="recalculateUnitCostPreview()"
+                        <select name="category" id="invCategory" onchange="if(this.value==='water'){document.getElementById('invUnitMode').value='l';} recalculateUnitCostPreview();"
                                 class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 text-slate-900 dark:text-white px-3.5 py-2 text-sm focus:border-emerald-500 focus:outline-none">
                             <option value="starter">Feed — Starter</option>
                             <option value="grower">Feed — Grower</option>
                             <option value="layer">Feed — Finisher / Layer</option>
                             <option value="medicine">Medication / Vaccine</option>
+                            <option value="water">Water (Liters)</option>
                         </select>
                     </div>
                 </div>
@@ -254,8 +255,8 @@
     <div class="glass-card rounded-2xl overflow-hidden">
         <div class="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between bg-slate-100/70 dark:bg-slate-900/60">
             <div>
-                <h3 class="text-base font-bold text-slate-900 dark:text-white">Active Feed &amp; Medication Stock Ledger</h3>
-                <p class="text-xs text-slate-500 dark:text-slate-300">Real-time balances in grams (g) and milliliters (ml) with exact unit cost attribution.</p>
+                <h3 class="text-base font-bold text-slate-900 dark:text-white">Active Feed, Medication &amp; Water Stock Ledger</h3>
+                <p class="text-xs text-slate-500 dark:text-slate-300">Real-time balances in grams (g) and milliliters (ml / L) with exact unit cost attribution.</p>
             </div>
         </div>
 
@@ -287,7 +288,7 @@
                                 <div class="text-xs text-slate-500 dark:text-slate-400">Last stocked {{ $item['purchase_date'] ?? '2026-10-15' }} • Consumed: {{ \App\Core\FarmService::fmtQty((float)$item['total_consumed']) }} {{ $item['unit_label'] }}</div>
                             </td>
                             <td class="py-4 px-4">
-                                <span class="px-2.5 py-1 rounded-full text-xs font-semibold uppercase {{ $item['category'] === 'medicine' ? 'bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30' : ($item['category'] === 'starter' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30' : ($item['category'] === 'grower' ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30' : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30')) }}">
+                                <span class="px-2.5 py-1 rounded-full text-xs font-semibold uppercase {{ $item['category'] === 'water' ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30' : ($item['category'] === 'medicine' ? 'bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30' : ($item['category'] === 'starter' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30' : ($item['category'] === 'grower' ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30' : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30'))) }}">
                                     {{ $item['category'] }}
                                 </span>
                             </td>
@@ -632,6 +633,7 @@
                         <option value="grower">Feed — Grower</option>
                         <option value="layer">Feed — Finisher / Layer</option>
                         <option value="medicine">Medication / Vaccine</option>
+                        <option value="water">Water (Liters)</option>
                     </select>
                 </div>
                 <div>

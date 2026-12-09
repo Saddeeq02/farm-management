@@ -23,9 +23,6 @@
             </div>
         </div>
         <div class="flex flex-wrap items-center gap-2.5">
-            <button type="button" onclick="openModal('sharedWaterModal')" class="px-3.5 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-700 dark:text-cyan-300 border border-cyan-500/35 text-xs font-mono font-bold transition-all flex items-center gap-1.5 cursor-pointer active:scale-95">
-                <i class="fa-solid fa-droplet text-[11px]"></i> + Log Shared Water
-            </button>
             <button type="button" onclick="openModal('addProductionBatchModal')" class="px-4 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 text-xs font-mono font-bold shadow-md shadow-emerald-500/25 transition-all flex items-center gap-1.5 cursor-pointer active:scale-95">
                 <i class="fa-solid fa-plus text-[10px]"></i> New Direct DOC Batch
             </button>
@@ -94,7 +91,10 @@
                 @csrf
                 <input type="hidden" name="action" value="add_production_daily_log">
 
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                @php
+                    $prodWaterList = array_values(array_filter($inventoryItems ?? [], fn($it) => ($it['category'] ?? '') === 'water' && (float)($it['total_quantity_g_or_ml'] ?? 0) > 0));
+                @endphp
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                     <div>
                         <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Production Batch</label>
                         <select name="production_batch_id" id="dailyLogBatchSelect" onchange="syncDailyLogSelectedBatch()" required class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 text-slate-900 dark:text-white px-3 py-2 text-xs focus:border-emerald-500 focus:outline-none">
@@ -122,9 +122,20 @@
                                class="w-full rounded-xl border border-rose-300 dark:border-rose-500/40 bg-rose-50/70 dark:bg-rose-950/30 text-slate-900 dark:text-white px-3 py-2 text-xs font-mono focus:border-rose-500 focus:outline-none">
                     </div>
                     <div>
-                        <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Water Intake (Liters)</label>
+                        <label class="block text-[11px] font-medium text-cyan-700 dark:text-cyan-300 mb-1">Water Stock (From Inventory)</label>
+                        <select name="water_item_id" class="w-full rounded-xl border border-cyan-500/40 bg-white/90 dark:bg-slate-800/90 text-slate-900 dark:text-white px-3 py-2 text-xs focus:border-cyan-500 focus:outline-none">
+                            <option value="">-- Free / Borehole (₦0) --</option>
+                            @foreach ($prodWaterList as $wIdx => $wIt)
+                                <option value="{{ $wIt['id'] }}" {{ $wIdx === 0 ? 'selected' : '' }}>
+                                    {{ $wIt['item_name'] }} (₦{{ number_format((float)$wIt['cost_per_kg_or_l'], 2) }}/L • {{ \App\Core\FarmService::fmtQty((float)$wIt['remaining_bulk']) }}L left)
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-medium text-cyan-700 dark:text-cyan-300 mb-1">Water Given (Liters)</label>
                         <input type="number" step="any" name="water_liters" value="10" min="0" required
-                               class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 text-slate-900 dark:text-white px-3 py-2 text-xs font-mono focus:border-emerald-500 focus:outline-none">
+                               class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 text-slate-900 dark:text-white px-3 py-2 text-xs font-mono focus:border-cyan-500 focus:outline-none">
                     </div>
                 </div>
 
@@ -723,76 +734,6 @@
     @endif
 </div>
 
-<!-- MODAL: SHARED WATER REFILL & DISBURSAL ACROSS ACTIVE FLOCKS -->
-<div id="sharedWaterModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md hidden opacity-0 transition-opacity duration-300">
-    <div id="sharedWaterModalBox" class="glass-card max-w-md w-full rounded-3xl p-6 border border-cyan-500/40 relative transform scale-95 transition-transform duration-300 max-h-[90vh] overflow-y-auto">
-        <div class="flex items-center justify-between mb-4">
-            <div class="flex items-center gap-2.5">
-                <div class="w-9 h-9 rounded-xl bg-cyan-500/20 text-cyan-500 flex items-center justify-center">
-                    <i class="fa-solid fa-droplet"></i>
-                </div>
-                <div>
-                    <h3 class="text-base font-bold text-slate-900 dark:text-white">Shared Water Disbursal</h3>
-                    <p class="text-[11px] text-slate-500 dark:text-slate-400">Auto-splits water volume (L) &amp; cost (₦) across all active flocks by live bird count.</p>
-                </div>
-            </div>
-            <button type="button" onclick="closeModal('sharedWaterModal')" class="text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer">
-                <i class="fa-solid fa-xmark text-lg"></i>
-            </button>
-        </div>
-
-        <form method="POST" action="/?page=production" class="space-y-3.5 text-xs">
-            @csrf
-            <input type="hidden" name="action" value="distribute_shared_water">
-
-            <div>
-                <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Target Flock(s)</label>
-                <select name="target_batch_id" class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 text-slate-900 dark:text-white px-3 py-2 text-xs focus:border-cyan-500 focus:outline-none">
-                    <option value="ALL_ACTIVE" selected>All Active Flocks — Shared Water (Auto-Split by Live Birds)</option>
-                    @foreach ($activeProductionBatches as $wpb)
-                        <option value="{{ $wpb['id'] }}">{{ $wpb['batch_code'] }} ({{ number_format((int)$wpb['metrics']['current_in_house_birds']) }} live birds)</option>
-                    @endforeach
-                </select>
-            </div>
-
-            <div class="grid grid-cols-2 gap-3">
-                <div>
-                    <label class="block text-[11px] font-medium text-cyan-700 dark:text-cyan-300 mb-1">Total Water Volume (Liters)</label>
-                    <input type="number" step="any" min="0.01" name="water_liters" placeholder="e.g. 100" required
-                           class="w-full rounded-xl border border-cyan-500/40 bg-cyan-500/10 text-slate-900 dark:text-white px-3 py-2 text-xs font-mono font-bold focus:border-cyan-500 focus:outline-none">
-                </div>
-                <div>
-                    <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Total Water Cost (₦, Optional)</label>
-                    <input type="number" step="0.01" min="0" name="water_cost" value="0" placeholder="e.g. 2000"
-                           class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 text-slate-900 dark:text-white px-3 py-2 text-xs font-mono focus:border-cyan-500 focus:outline-none">
-                </div>
-            </div>
-
-            <div class="grid grid-cols-2 gap-3">
-                <div>
-                    <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Date</label>
-                    <input type="date" name="log_date" value="{{ date('Y-m-d') }}" required
-                           class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 text-slate-900 dark:text-white px-3 py-2 text-xs font-mono focus:border-cyan-500 focus:outline-none">
-                </div>
-                <div>
-                    <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Note (Optional)</label>
-                    <input type="text" name="notes" placeholder="e.g. Drum / tanker refill"
-                           class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 text-slate-900 dark:text-white px-3 py-2 text-xs focus:border-cyan-500 focus:outline-none">
-                </div>
-            </div>
-
-            <div class="pt-2 flex items-center justify-end gap-2.5">
-                <button type="button" onclick="closeModal('sharedWaterModal')" class="px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer">
-                    Cancel
-                </button>
-                <button type="submit" class="px-5 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-teal-500 text-slate-950 font-mono font-bold shadow-md cursor-pointer">
-                    + Disburse Water to Flocks
-                </button>
-            </div>
-        </form>
-    </div>
-</div>
-
 <!-- MODAL: 24-HOUR AUTOMATIC FEED & WATER SETTINGS -->
 <div id="autoFeedSettingsModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md hidden opacity-0 transition-opacity duration-300">
     <div id="autoFeedSettingsModalBox" class="glass-card max-w-2xl w-full rounded-3xl p-6 sm:p-7 border border-amber-500/40 relative transform scale-95 transition-transform duration-300 max-h-[90vh] overflow-y-auto">
@@ -1207,6 +1148,7 @@ foreach ($productionBatches ?? [] as $_pb) {
             'mortality_count' => (int) ($_lg['mortality_count'] ?? 0),
             'good_eggs' => (int) ($_lg['good_eggs'] ?? 0),
             'cracked_eggs' => (int) ($_lg['cracked_eggs'] ?? 0),
+            'water_item_id' => (int) ($_lg['water_item_id'] ?? 0),
             'water_liters' => (float) ($_lg['water_liters'] ?? 0),
             'feed_item_id' => (int) ($_lg['feed_item_id'] ?? 0),
             'feed_grams' => (float) ($_lg['feed_grams'] ?? 0),
@@ -1247,6 +1189,8 @@ function openEditProdLogModal(logId) {
     document.getElementById('editProdLogSubtitle').textContent = 'Flock ' + (l.batch_code || '') + ' • Refunds old stock before applying updated quantities';
     document.getElementById('editProdLogDate').value = l.log_date || '';
     document.getElementById('editProdLogMortality').value = l.mortality_count ?? 0;
+    const wSel = document.getElementById('editProdLogWaterItem');
+    if (wSel) wSel.value = l.water_item_id ? String(l.water_item_id) : '';
     document.getElementById('editProdLogWater').value = l.water_liters ?? 0;
     document.getElementById('editProdLogGoodEggs').value = l.good_eggs ?? 0;
     document.getElementById('editProdLogCrackedEggs').value = l.cracked_eggs ?? 0;
@@ -1422,6 +1366,18 @@ function openEditProdLogModal(logId) {
                     <label class="block text-[11px] font-medium text-amber-700 dark:text-amber-300 mb-1">Good Eggs</label>
                     <input type="number" name="good_eggs" id="editProdLogGoodEggs" min="0"
                            class="w-full rounded-xl border border-amber-400/50 bg-amber-50/50 dark:bg-amber-950/20 text-amber-700 dark:text-amber-300 font-bold px-2.5 py-1.5 text-xs font-mono focus:border-amber-500 focus:outline-none">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-medium text-cyan-700 dark:text-cyan-300 mb-1">Water Stock Item</label>
+                    <select name="water_item_id" id="editProdLogWaterItem"
+                            class="w-full rounded-xl border border-cyan-500/40 bg-white/90 dark:bg-slate-800/90 text-slate-900 dark:text-white px-2.5 py-1.5 text-xs focus:border-cyan-500 focus:outline-none">
+                        <option value="">-- Free / Borehole --</option>
+                        @foreach ($inventoryItems as $wItem)
+                            @if (($wItem['category'] ?? '') === 'water')
+                                <option value="{{ $wItem['id'] }}">{{ $wItem['item_name'] }} ({{ \App\Core\FarmService::fmtQty((float)$wItem['remaining_bulk']) }}L left)</option>
+                            @endif
+                        @endforeach
+                    </select>
                 </div>
                 <div>
                     <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Cracked Eggs</label>

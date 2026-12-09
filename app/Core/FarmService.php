@@ -240,6 +240,10 @@ class FarmService
             if ($fId > 0) {
                 $consumedByItem[$fId] = ($consumedByItem[$fId] ?? 0.0) + (float) $log['feed_grams'] + (float) ($log['wasted_feed_grams'] ?? 0);
             }
+            $wId = (int) ($log['water_item_id'] ?? 0);
+            if ($wId > 0 && (float) ($log['water_liters'] ?? 0) > 0) {
+                $consumedByItem[$wId] = ($consumedByItem[$wId] ?? 0.0) + round((float) $log['water_liters'] * 1000.0, 4);
+            }
             $mId = (int) ($log['med_item_id'] ?? 0);
             if ($mId > 0 && empty($log['medications_used'])) {
                 $consumedByItem[$mId] = ($consumedByItem[$mId] ?? 0.0) + (float) $log['med_dose_g_ml'];
@@ -431,16 +435,20 @@ class FarmService
                 $totalLaborCost += (float) $log['labor_cost'];
                 $totalSanitationCost += (float) $log['sanitation_cost'];
                 $waterOtherCost = (float) ($log['water_other_cost'] ?? 0);
-                $totalWaterOtherCost += $waterOtherCost;
+                $waterCostCalc = (float) ($log['water_cost_calculated'] ?? 0);
+                $totalWaterOtherCost += ($waterOtherCost + $waterCostCalc);
 
                 $feedItem = isset($log['feed_item_id']) ? ($invMap[(int) $log['feed_item_id']] ?? null) : null;
                 $medItem = isset($log['med_item_id']) ? ($invMap[(int) $log['med_item_id']] ?? null) : null;
+                $waterItem = !empty($log['water_item_id']) ? ($invMap[(int) $log['water_item_id']] ?? null) : null;
                 $batchLogs[$idx]['good_eggs'] = $logGoodEggs;
                 $batchLogs[$idx]['cracked_eggs'] = $logCrackedEggs;
                 $batchLogs[$idx]['wasted_feed_grams'] = $logWastedFeedGrams;
                 $batchLogs[$idx]['wasted_feed_cost'] = $logWastedFeedCost;
                 $batchLogs[$idx]['feed_item_name'] = $feedItem['item_name'] ?? 'None';
                 $batchLogs[$idx]['feed_category'] = $feedItem['category'] ?? null;
+                $batchLogs[$idx]['water_item_name'] = $waterItem['item_name'] ?? null;
+                $batchLogs[$idx]['water_cost_calculated'] = $waterCostCalc;
                 if (!empty($log['medications_used']) && is_array($log['medications_used'])) {
                     $medLabels = array_map(
                         fn($mu) => $mu['item_name'] . ' (' . self::fmtQty((float) $mu['dose']) . ($mu['unit'] ?? 'ml') . ')',
@@ -460,6 +468,7 @@ class FarmService
                     + (float) $log['med_cost_calculated']
                     + (float) $log['labor_cost']
                     + (float) $log['sanitation_cost']
+                    + $waterCostCalc
                     + $waterOtherCost;
 
                 if ($lastFeedCategory === null && $feedItem) {
@@ -854,10 +863,22 @@ class FarmService
             $feedItemId = $chosenFeed ? (int) $chosenFeed['id'] : null;
             $gramsToLog = $chosenFeed ? round(min($recGrams, (float) $chosenFeed['total_quantity_g_or_ml']), 2) : 0.0;
 
+            // Pick active in-stock Water inventory item if available
+            $bestWater = null;
+            foreach ($this->db->getTable('inventory_items') as $wit) {
+                if (($wit['category'] ?? '') === 'water' && (float) ($wit['total_quantity_g_or_ml'] ?? 0) > 0) {
+                    if ($bestWater === null || (float) $wit['total_quantity_g_or_ml'] > (float) $bestWater['total_quantity_g_or_ml']) {
+                        $bestWater = $wit;
+                    }
+                }
+            }
+            $autoWaterItemId = $bestWater ? (int) $bestWater['id'] : null;
+
             $this->addProductionDailyLog([
                 'production_batch_id' => (int) $pb['id'],
                 'log_date' => $targetDate,
                 'mortality_count' => 0,
+                'water_item_id' => $autoWaterItemId,
                 'water_liters' => $waterToLog,
                 'feed_item_id' => $feedItemId,
                 'feed_grams' => $gramsToLog,
@@ -1408,15 +1429,18 @@ class FarmService
     public function addInventoryItem(array $input): int
     {
         $name = trim((string) ($input['item_name'] ?? 'Feed / Med Stock'));
-        $category = in_array($input['category'] ?? '', ['starter', 'grower', 'layer', 'medicine'], true)
+        $category = in_array($input['category'] ?? '', ['starter', 'grower', 'layer', 'medicine', 'water'], true)
             ? $input['category']
             : 'starter';
 
-        $inputUnitMode = $input['input_unit_mode'] ?? 'kg'; // kg, g, l, ml
+        $inputUnitMode = $input['input_unit_mode'] ?? ($category === 'water' ? 'l' : 'kg'); // kg, g, l, ml
         $rawQty = max(0.0001, (float) ($input['quantity_value'] ?? 1));
         $totalCost = max(0.0, (float) ($input['total_cost'] ?? 0));
 
-        if ($category !== 'medicine') {
+        if ($category === 'water') {
+            $unitType = 'ml';
+            $totalGramsOrMl = ($inputUnitMode === 'ml') ? $rawQty : ($rawQty * 1000.0);
+        } elseif ($category !== 'medicine') {
             $unitType = 'g';
             $totalGramsOrMl = ($inputUnitMode === 'g') ? $rawQty : ($rawQty * 1000.0);
         } else {
@@ -1618,6 +1642,7 @@ class FarmService
         }
 
         $mortality = max(0, (int) ($input['mortality_count'] ?? 0));
+        $waterItemId = !empty($input['water_item_id']) ? (int) $input['water_item_id'] : null;
         $waterLiters = round(max(0.0, (float) ($input['water_liters'] ?? 0)), 4);
         $logDate = !empty($input['log_date']) ? (string) $input['log_date'] : date('Y-m-d');
 
@@ -1662,6 +1687,20 @@ class FarmService
 
         $feedCostCalculated = 0.0;
         $wastedFeedCost = 0.0;
+        $waterCostCalculated = 0.0;
+
+        if ($waterItemId && $waterLiters > 0) {
+            $waterItem = $this->db->findById('inventory_items', $waterItemId);
+            if ($waterItem) {
+                $waterMl = round($waterLiters * 1000.0, 4);
+                $waterUnitCost = (float) ($waterItem['unit_cost_per_g_or_ml'] ?? 0);
+                $waterCostCalculated = round($waterMl * $waterUnitCost, 2);
+                $newWaterRem = max(0.0, (float) ($waterItem['total_quantity_g_or_ml'] ?? 0) - $waterMl);
+                $this->db->update('inventory_items', $waterItemId, [
+                    'total_quantity_g_or_ml' => round($newWaterRem, 4),
+                ]);
+            }
+        }
 
         if ($feedItemId && ($feedGrams > 0 || $wastedFeedGrams > 0)) {
             $feedItem = $this->db->findById('inventory_items', $feedItemId);
@@ -1750,7 +1789,9 @@ class FarmService
             'mortality_count' => $mortality,
             'good_eggs' => $goodEggs,
             'cracked_eggs' => $crackedEggs,
+            'water_item_id' => $waterItemId,
             'water_liters' => $waterLiters,
+            'water_cost_calculated' => $waterCostCalculated,
             'feed_item_id' => $feedItemId,
             'feed_grams' => $feedGrams,
             'feed_cost_calculated' => $feedCostCalculated,
@@ -3528,6 +3569,13 @@ class FarmService
             $this->adjustInventoryBalance($oldFeedId, $oldFeedTotalGrams);
         }
 
+        // Step A2: Refund previous stocked water back to inventory
+        $oldWaterId = (int) ($oldLog['water_item_id'] ?? 0);
+        $oldWaterMl = round(max(0.0, (float) ($oldLog['water_liters'] ?? 0)) * 1000.0, 4);
+        if ($oldWaterId > 0 && $oldWaterMl > 0) {
+            $this->adjustInventoryBalance($oldWaterId, $oldWaterMl);
+        }
+
         // Step B: Refund previous medications back to inventory
         if (!empty($oldLog['medications_used']) && is_array($oldLog['medications_used'])) {
             foreach ($oldLog['medications_used'] as $mu) {
@@ -3554,6 +3602,21 @@ class FarmService
                 $newFeedCost = round($newFeedGrams * $unitCost, 2);
                 $newWastedFeedCost = round($newWastedFeedGrams * $unitCost, 2);
                 $this->adjustInventoryBalance($newFeedId, -round($newFeedGrams + $newWastedFeedGrams, 4));
+            }
+        }
+
+        // Step C2: Deduct updated stocked water
+        $newWaterId = array_key_exists('water_item_id', $input)
+            ? (!empty($input['water_item_id']) ? (int) $input['water_item_id'] : null)
+            : ($oldWaterId > 0 ? $oldWaterId : null);
+        $newWaterLiters = round(max(0.0, (float) ($input['water_liters'] ?? 0)), 4);
+        $newWaterCost = 0.0;
+        if ($newWaterId && $newWaterLiters > 0) {
+            $waterItem = $this->db->findById('inventory_items', $newWaterId);
+            if ($waterItem) {
+                $newWaterMl = round($newWaterLiters * 1000.0, 4);
+                $newWaterCost = round($newWaterMl * (float) ($waterItem['unit_cost_per_g_or_ml'] ?? 0), 2);
+                $this->adjustInventoryBalance($newWaterId, -$newWaterMl);
             }
         }
 
@@ -3604,7 +3667,9 @@ class FarmService
             'mortality_count' => $newMortality,
             'good_eggs' => max(0, (int) ($input['good_eggs'] ?? 0)),
             'cracked_eggs' => max(0, (int) ($input['cracked_eggs'] ?? 0)),
-            'water_liters' => round(max(0.0, (float) ($input['water_liters'] ?? 0)), 4),
+            'water_item_id' => $newWaterId,
+            'water_liters' => $newWaterLiters,
+            'water_cost_calculated' => $newWaterCost,
             'feed_item_id' => $newFeedId,
             'feed_grams' => $newFeedGrams,
             'feed_cost_calculated' => $newFeedCost,
@@ -3771,12 +3836,14 @@ class FarmService
             throw new InvalidArgumentException('Inventory item not found.');
         }
 
-        $category = in_array($input['category'] ?? '', ['starter', 'grower', 'layer', 'medicine'], true)
+        $category = in_array($input['category'] ?? '', ['starter', 'grower', 'layer', 'medicine', 'water'], true)
             ? (string) $input['category']
             : (string) ($item['category'] ?? 'starter');
-        $unitType = $category !== 'medicine'
-            ? 'g'
-            : ((($input['unit_type'] ?? $item['unit_type'] ?? 'ml') === 'g') ? 'g' : 'ml');
+        $unitType = $category === 'water'
+            ? 'ml'
+            : ($category !== 'medicine'
+                ? 'g'
+                : ((($input['unit_type'] ?? $item['unit_type'] ?? 'ml') === 'g') ? 'g' : 'ml'));
 
         $initialQty = round(max(0.0001, (float) ($input['initial_quantity_g_or_ml'] ?? $item['initial_quantity_g_or_ml'])), 4);
         $remQty = round(max(0.0, (float) ($input['total_quantity_g_or_ml'] ?? $item['total_quantity_g_or_ml'])), 4);

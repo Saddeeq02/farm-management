@@ -704,13 +704,25 @@
           </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
+        @php
+          $globalWaterList = array_values(array_filter($inventoryItems ?? [], fn($it) => ($it['category'] ?? '') === 'water' && (float)($it['total_quantity_g_or_ml'] ?? 0) > 0));
+        @endphp
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
-            <label class="block text-slate-700 dark:text-slate-300 mb-1">Mortality Count Today</label>
+            <label class="block text-slate-700 dark:text-slate-300 mb-1">Mortality Today</label>
             <input type="number" name="mortality_count" placeholder="e.g. 0" min="0" value="0" required class="w-full bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-rose-600 dark:text-rose-400 font-bold outline-none focus:border-rose-500">
           </div>
           <div>
-            <label class="block text-slate-700 dark:text-slate-300 mb-1">Water Intake (Liters)</label>
+            <label class="block text-cyan-600 dark:text-cyan-300 mb-1">Water Stock (Store)</label>
+            <select name="water_item_id" class="w-full bg-white dark:bg-slate-800 border border-cyan-500/40 rounded-xl px-2.5 py-2 text-slate-900 dark:text-white outline-none focus:border-cyan-500">
+              <option value="">-- Free / Borehole --</option>
+              @foreach ($globalWaterList as $gwIdx => $gwIt)
+                <option value="{{ $gwIt['id'] }}" {{ $gwIdx === 0 ? 'selected' : '' }}>{{ $gwIt['item_name'] }} ({{ \App\Core\FarmService::fmtQty((float)$gwIt['remaining_bulk']) }}L)</option>
+              @endforeach
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-700 dark:text-slate-300 mb-1">Water Given (L)</label>
             <input type="number" step="any" min="0" name="water_liters" placeholder="e.g. 10" value="10" class="w-full bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-cyan-600 dark:text-cyan-400 font-bold outline-none focus:border-cyan-500">
           </div>
         </div>
