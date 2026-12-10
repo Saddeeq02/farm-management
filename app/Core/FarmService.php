@@ -382,6 +382,9 @@ class FarmService
 
         $enriched = [];
         foreach ($batches as $batch) {
+            if (($batch['status'] ?? '') === 'Merged') {
+                continue;
+            }
             $batchId = (int) $batch['id'];
             $batchLogs = array_values(array_filter($logs, fn($l) => (int) $l['production_batch_id'] === $batchId));
             $batchSales = array_values(array_filter($sales, fn($s) => (int) $s['production_batch_id'] === $batchId));
@@ -3548,6 +3551,158 @@ class FarmService
             'target_profit_margin_pct' => $targetMargin,
             'status' => $status,
         ]);
+    }
+
+    /**
+     * Merge two active Production Flocks within a 7-day age window into the chosen Primary flock.
+     * Moves all daily logs, sales, egg links, DOC cost, and headcounts into Primary with zero double-counting.
+     */
+    public function mergeProductionBatches(int $targetBatchId, int $sourceBatchId, array $options = []): array
+    {
+        if ($targetBatchId <= 0 || $sourceBatchId <= 0) {
+            throw new InvalidArgumentException('Please select both a Primary flock and a Secondary flock to merge.');
+        }
+        if ($targetBatchId === $sourceBatchId) {
+            throw new InvalidArgumentException('Cannot merge a flock into itself. Please choose two different active flocks.');
+        }
+
+        $enrichedById = [];
+        foreach ($this->getProductionBatchesEnriched() as $pb) {
+            $enrichedById[(int) $pb['id']] = $pb;
+        }
+
+        $targetEnr = $enrichedById[$targetBatchId] ?? null;
+        $sourceEnr = $enrichedById[$sourceBatchId] ?? null;
+        if (!$targetEnr || !$sourceEnr) {
+            throw new InvalidArgumentException('One or both selected production flocks could not be found.');
+        }
+
+        $targetLive = (int) ($targetEnr['metrics']['current_in_house_birds'] ?? 0);
+        $sourceLive = (int) ($sourceEnr['metrics']['current_in_house_birds'] ?? 0);
+        if (($targetEnr['status'] ?? '') !== 'Active' || $targetLive <= 0) {
+            throw new InvalidArgumentException("Primary flock {$targetEnr['batch_code']} must be Active with live birds remaining.");
+        }
+        if (($sourceEnr['status'] ?? '') !== 'Active' || $sourceLive <= 0) {
+            throw new InvalidArgumentException("Secondary flock {$sourceEnr['batch_code']} must be Active with live birds remaining.");
+        }
+
+        $targetAge = (int) ($targetEnr['age_days'] ?? 1);
+        $sourceAge = (int) ($sourceEnr['age_days'] ?? 1);
+        $ageDiff = abs($targetAge - $sourceAge);
+        $maxAgeDiff = 7;
+        if ($ageDiff > $maxAgeDiff) {
+            throw new InvalidArgumentException(
+                "Age gap too large ({$ageDiff} days): {$sourceEnr['batch_code']} (Day {$sourceAge}) and {$targetEnr['batch_code']} (Day {$targetAge}) must be within {$maxAgeDiff} days of each other to merge."
+            );
+        }
+
+        $targetRaw = $this->db->findById('production_batches', $targetBatchId);
+        $sourceRaw = $this->db->findById('production_batches', $sourceBatchId);
+        if (!$targetRaw || !$sourceRaw) {
+            throw new RuntimeException('Selected production batch records missing from database.');
+        }
+
+        $targetCode = (string) ($targetRaw['batch_code'] ?? '');
+        $sourceCode = (string) ($sourceRaw['batch_code'] ?? '');
+        $mergedName = trim((string) ($options['merged_flock_name'] ?? ''));
+        $finalFlockType = $mergedName !== '' ? $mergedName : (string) ($targetRaw['flock_type'] ?? 'Commercial Flock');
+
+        $mergedFrom = is_array($targetRaw['merged_from_batches'] ?? null) ? $targetRaw['merged_from_batches'] : [];
+        if (!in_array($sourceCode, $mergedFrom, true)) {
+            $mergedFrom[] = $sourceCode;
+        }
+        if (is_array($sourceRaw['merged_from_batches'] ?? null)) {
+            foreach ($sourceRaw['merged_from_batches'] as $prevCode) {
+                if (!in_array($prevCode, $mergedFrom, true)) {
+                    $mergedFrom[] = $prevCode;
+                }
+            }
+        }
+
+        // 1. Move all daily telemetry logs from Secondary -> Primary
+        $tag = "[Merged from {$sourceCode}]";
+        foreach ($this->db->where('production_daily_logs', 'production_batch_id', $sourceBatchId) as $lg) {
+            $existingNote = trim((string) ($lg['notes'] ?? ''));
+            $newNote = str_contains($existingNote, $tag)
+                ? $existingNote
+                : trim($existingNote . ($existingNote !== '' ? ' ' : '') . $tag);
+            $this->db->update('production_daily_logs', (int) $lg['id'], [
+                'production_batch_id' => $targetBatchId,
+                'notes' => $newNote,
+            ]);
+        }
+
+        // 2. Move all commercial sales from Secondary -> Primary
+        foreach ($this->db->where('batch_sales', 'production_batch_id', $sourceBatchId) as $sl) {
+            $this->db->update('batch_sales', (int) $sl['id'], [
+                'production_batch_id' => $targetBatchId,
+            ]);
+        }
+
+        // 3. Re-link any egg transfers or egg sales from Secondary -> Primary
+        $oldSourceKey = 'production:' . $sourceBatchId;
+        $newSourceKey = 'production:' . $targetBatchId;
+        foreach ($this->db->getTable('egg_transfers') as $et) {
+            if ((int) ($et['production_batch_id'] ?? 0) === $sourceBatchId || ($et['source_key'] ?? '') === $oldSourceKey) {
+                $this->db->update('egg_transfers', (int) $et['id'], [
+                    'production_batch_id' => $targetBatchId,
+                    'source_key' => $newSourceKey,
+                ]);
+            }
+        }
+        foreach ($this->db->getTable('egg_sales') as $es) {
+            if ((int) ($es['production_batch_id'] ?? 0) === $sourceBatchId || ($es['source_key'] ?? '') === $oldSourceKey) {
+                $this->db->update('egg_sales', (int) $es['id'], [
+                    'production_batch_id' => $targetBatchId,
+                    'source_key' => $newSourceKey,
+                ]);
+            }
+        }
+
+        // 4. Combine headcount & base capital into Primary (keeping Primary's start_date & initial_age_days)
+        $combinedInitial = (int) ($targetRaw['initial_bird_count'] ?? 0) + (int) ($sourceRaw['initial_bird_count'] ?? 0);
+        $combinedLive = $targetLive + $sourceLive;
+        $combinedDocCost = round((float) ($targetRaw['transferred_incubation_cost'] ?? 0) + (float) ($sourceRaw['transferred_incubation_cost'] ?? 0), 2);
+        $combinedHouseRent = round((float) ($targetRaw['house_rent_total'] ?? 0) + (float) ($sourceRaw['house_rent_total'] ?? 0), 2);
+
+        $this->db->update('production_batches', $targetBatchId, [
+            'flock_type' => $finalFlockType,
+            'initial_bird_count' => $combinedInitial,
+            'current_bird_count' => $combinedLive,
+            'transferred_incubation_cost' => $combinedDocCost,
+            'house_rent_total' => $combinedHouseRent,
+            'merged_from_batches' => $mergedFrom,
+        ]);
+
+        // 5. Mark Secondary as Merged and zero out its carried figures so it is never double-counted
+        $this->db->update('production_batches', $sourceBatchId, [
+            'status' => 'Merged',
+            'current_bird_count' => 0,
+            'transferred_incubation_cost' => 0.0,
+            'house_rent_total' => 0.0,
+            'merged_into_batch_id' => $targetBatchId,
+            'merged_into_code' => $targetCode,
+            'merged_at' => date('Y-m-d'),
+        ]);
+
+        // 6. Clean up any auto-feed override for the merged Secondary flock
+        $overrides = $this->db->getSetting('auto_feed_flock_overrides', []);
+        if (is_array($overrides) && isset($overrides[(string) $sourceBatchId])) {
+            unset($overrides[(string) $sourceBatchId]);
+            $this->db->setSetting('auto_feed_flock_overrides', $overrides);
+        }
+
+        $this->addAiMemory(
+            "Merged production flock {$sourceCode} (Day {$sourceAge}, {$sourceLive} live) into {$targetCode} (Day {$targetAge}, {$targetLive} live) — age gap {$ageDiff}d. Combined live flock: {$combinedLive} birds.",
+            'production'
+        );
+
+        return [
+            'target_code' => $targetCode,
+            'source_code' => $sourceCode,
+            'combined_live_birds' => $combinedLive,
+            'age_diff_days' => $ageDiff,
+        ];
     }
 
     public function updateProductionDailyLog(int $logId, array $input): void

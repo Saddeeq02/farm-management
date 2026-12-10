@@ -23,6 +23,11 @@
             </div>
         </div>
         <div class="flex flex-wrap items-center gap-2.5">
+            @if (count($activeProductionBatches) >= 2)
+                <button type="button" onclick="openMergeFlocksModal()" class="px-3.5 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-700 dark:text-cyan-300 border border-cyan-500/35 text-xs font-mono font-bold transition-all flex items-center gap-1.5 cursor-pointer active:scale-95">
+                    <i class="fa-solid fa-code-merge text-[11px]"></i> Merge Flocks
+                </button>
+            @endif
             <button type="button" onclick="openModal('addProductionBatchModal')" class="px-4 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 text-xs font-mono font-bold shadow-md shadow-emerald-500/25 transition-all flex items-center gap-1.5 cursor-pointer active:scale-95">
                 <i class="fa-solid fa-plus text-[10px]"></i> New Direct DOC Batch
             </button>
@@ -374,6 +379,11 @@
                         @if (!empty($pb['origin_incubation_batch']))
                             <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30">
                                 From {{ $pb['origin_incubation_batch']['batch_code'] }}
+                            </span>
+                        @endif
+                        @if (!empty($pb['merged_from_batches']) && is_array($pb['merged_from_batches']))
+                            <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30">
+                                <i class="fa-solid fa-code-merge mr-1"></i>Merged with {{ implode(', ', $pb['merged_from_batches']) }}
                             </span>
                         @endif
                         @if (($m['total_good_eggs'] ?? 0) > 0)
@@ -1495,4 +1505,162 @@ function openEditProdLogModal(logId) {
         </div>
     </div>
 </div>
+
+<!-- MODAL: MERGE TWO PRODUCTION FLOCKS (<= 7-DAY AGE WINDOW) -->
+<div id="mergeFlocksModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md hidden opacity-0 transition-opacity duration-300">
+    <div id="mergeFlocksModalBox" class="glass-card max-w-lg w-full rounded-3xl p-6 border border-cyan-500/40 relative transform scale-95 transition-transform duration-300 max-h-[90vh] overflow-y-auto">
+        <div class="flex items-center justify-between mb-4">
+            <div class="flex items-center gap-2.5">
+                <div class="w-9 h-9 rounded-xl bg-cyan-500/20 text-cyan-500 flex items-center justify-center">
+                    <i class="fa-solid fa-code-merge"></i>
+                </div>
+                <div>
+                    <h3 class="text-base font-bold text-slate-900 dark:text-white">Merge Two Production Flocks</h3>
+                    <p class="text-[11px] text-slate-500 dark:text-slate-400">Combine two active flocks within 7 days of age into the Primary flock (keeps Primary's age &amp; ID).</p>
+                </div>
+            </div>
+            <button type="button" onclick="closeModal('mergeFlocksModal')" class="text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <form method="POST" action="/?page=production" class="space-y-3.5 text-xs" onsubmit="return confirm('Merge the selected Secondary flock into the Primary flock? All logs, sales, birds, and costs will be combined into the Primary flock.');">
+            @csrf
+            <input type="hidden" name="action" value="merge_production_batches">
+
+            <div>
+                <label class="block text-[11px] font-medium text-emerald-700 dark:text-emerald-300 mb-1">1. Primary Flock (Keeps Batch ID &amp; Age)</label>
+                <select name="target_batch_id" id="mergeTargetSelect" onchange="updateMergeFlocksPreview()" required
+                        class="w-full rounded-xl border border-emerald-500/40 bg-white/90 dark:bg-slate-800/90 text-slate-900 dark:text-white px-3 py-2 text-xs font-mono focus:border-emerald-500 focus:outline-none">
+                    @foreach ($activeProductionBatches as $mIdx => $mpb)
+                        @php $mm = $mpb['metrics']; @endphp
+                        <option value="{{ (int)$mpb['id'] }}"
+                                data-code="{{ $mpb['batch_code'] }}"
+                                data-type="{{ $mpb['flock_type'] }}"
+                                data-age="{{ (int)$mpb['age_days'] }}"
+                                data-live="{{ (int)$mm['current_in_house_birds'] }}"
+                                data-cost="{{ (float)$mm['total_accumulated_cost'] }}"
+                                {{ $mIdx === 0 ? 'selected' : '' }}>
+                            {{ $mpb['batch_code'] }} — {{ $mpb['flock_type'] }} (Day {{ $mpb['age_days'] }} • {{ number_format((int)$mm['current_in_house_birds']) }} live)
+                        </option>
+                    @endforeach
+                </select>
+            </div>
+
+            <div>
+                <label class="block text-[11px] font-medium text-cyan-700 dark:text-cyan-300 mb-1">2. Secondary Flock (Merges Into Primary)</label>
+                <select name="source_batch_id" id="mergeSourceSelect" onchange="updateMergeFlocksPreview()" required
+                        class="w-full rounded-xl border border-cyan-500/40 bg-white/90 dark:bg-slate-800/90 text-slate-900 dark:text-white px-3 py-2 text-xs font-mono focus:border-cyan-500 focus:outline-none">
+                    @foreach ($activeProductionBatches as $mIdx => $mpb)
+                        @php $mm = $mpb['metrics']; @endphp
+                        <option value="{{ (int)$mpb['id'] }}"
+                                data-code="{{ $mpb['batch_code'] }}"
+                                data-type="{{ $mpb['flock_type'] }}"
+                                data-age="{{ (int)$mpb['age_days'] }}"
+                                data-live="{{ (int)$mm['current_in_house_birds'] }}"
+                                data-cost="{{ (float)$mm['total_accumulated_cost'] }}"
+                                {{ $mIdx === 1 ? 'selected' : '' }}>
+                            {{ $mpb['batch_code'] }} — {{ $mpb['flock_type'] }} (Day {{ $mpb['age_days'] }} • {{ number_format((int)$mm['current_in_house_birds']) }} live)
+                        </option>
+                    @endforeach
+                </select>
+            </div>
+
+            <div>
+                <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Updated Flock Name (Optional — leave blank to keep Primary name)</label>
+                <input type="text" name="merged_flock_name" id="mergeFlockNameInput" placeholder="e.g. Combined Turkeys (Pen A)"
+                       class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 text-slate-900 dark:text-white px-3 py-2 text-xs focus:border-cyan-500 focus:outline-none">
+            </div>
+
+            <!-- Live Compatibility & Blended Financial Preview -->
+            <div id="mergePreviewCard" class="rounded-2xl p-3.5 border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-900/70 space-y-2 font-mono">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="text-[11px] font-sans font-bold text-slate-700 dark:text-slate-200">Age Compatibility Check (Max 7 Days)</span>
+                    <span id="mergeAgeBadge" class="px-2 py-0.5 rounded-full text-[10px] font-bold">—</span>
+                </div>
+                <div id="mergeBreedWarn" class="hidden text-[11px] font-sans text-amber-600 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1.5">
+                    <i class="fa-solid fa-triangle-exclamation mr-1"></i> Notice: The selected flocks have different breed names. Confirm this is intentional.
+                </div>
+                <div class="grid grid-cols-3 gap-2 pt-1 text-center">
+                    <div class="rounded-xl bg-white/80 dark:bg-slate-800/80 p-2 border border-slate-200 dark:border-slate-700">
+                        <span class="block text-[10px] text-slate-500">Combined Live</span>
+                        <strong id="mergeCombinedLive" class="text-xs text-emerald-600 dark:text-emerald-400">0</strong>
+                    </div>
+                    <div class="rounded-xl bg-white/80 dark:bg-slate-800/80 p-2 border border-slate-200 dark:border-slate-700">
+                        <span class="block text-[10px] text-slate-500">Combined Cost</span>
+                        <strong id="mergeCombinedCost" class="text-xs text-slate-900 dark:text-white">₦0</strong>
+                    </div>
+                    <div class="rounded-xl bg-white/80 dark:bg-slate-800/80 p-2 border border-slate-200 dark:border-slate-700">
+                        <span class="block text-[10px] text-slate-500">Kept Age</span>
+                        <strong id="mergeKeptAge" class="text-xs text-cyan-600 dark:text-cyan-400">Day —</strong>
+                    </div>
+                </div>
+            </div>
+
+            <div class="pt-2 flex items-center justify-end gap-2.5">
+                <button type="button" onclick="closeModal('mergeFlocksModal')" class="px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer">
+                    Cancel
+                </button>
+                <button type="submit" id="mergeSubmitBtn" class="px-5 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-slate-950 font-mono font-bold shadow-md cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+                    <i class="fa-solid fa-code-merge mr-1"></i> Merge Into Primary
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+function openMergeFlocksModal() {
+    updateMergeFlocksPreview();
+    openModal('mergeFlocksModal');
+}
+
+function updateMergeFlocksPreview() {
+    const tSel = document.getElementById('mergeTargetSelect');
+    const sSel = document.getElementById('mergeSourceSelect');
+    const badge = document.getElementById('mergeAgeBadge');
+    const warn = document.getElementById('mergeBreedWarn');
+    const liveEl = document.getElementById('mergeCombinedLive');
+    const costEl = document.getElementById('mergeCombinedCost');
+    const ageEl = document.getElementById('mergeKeptAge');
+    const btn = document.getElementById('mergeSubmitBtn');
+    if (!tSel || !sSel || !badge || !btn) return;
+
+    const tOpt = tSel.options[tSel.selectedIndex];
+    const sOpt = sSel.options[sSel.selectedIndex];
+    if (!tOpt || !sOpt) return;
+
+    const same = tSel.value === sSel.value;
+    const tAge = parseInt(tOpt.dataset.age || '0', 10);
+    const sAge = parseInt(sOpt.dataset.age || '0', 10);
+    const diff = Math.abs(tAge - sAge);
+    const tLive = parseInt(tOpt.dataset.live || '0', 10);
+    const sLive = parseInt(sOpt.dataset.live || '0', 10);
+    const tCost = parseFloat(tOpt.dataset.cost || '0');
+    const sCost = parseFloat(sOpt.dataset.cost || '0');
+
+    if (liveEl) liveEl.textContent = (same ? tLive : (tLive + sLive)).toLocaleString() + ' birds';
+    if (costEl) costEl.textContent = '₦' + Math.round(same ? tCost : (tCost + sCost)).toLocaleString('en-NG');
+    if (ageEl) ageEl.textContent = 'Day ' + tAge + ' (Primary)';
+
+    if (warn) {
+        const diffBreed = !same && (tOpt.dataset.type || '').trim().toLowerCase() !== (sOpt.dataset.type || '').trim().toLowerCase();
+        warn.classList.toggle('hidden', !diffBreed);
+    }
+
+    if (same) {
+        badge.textContent = 'Select 2 different flocks';
+        badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/30';
+        btn.disabled = true;
+    } else if (diff > 7) {
+        badge.textContent = diff + ' days apart — Exceeds 7-day limit';
+        badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/30';
+        btn.disabled = true;
+    } else {
+        badge.textContent = diff + ' day(s) apart — Eligible ✓';
+        badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30';
+        btn.disabled = false;
+    }
+}
+</script>
 @endsection

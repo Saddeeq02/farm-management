@@ -465,6 +465,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 header('Location: /?page=production');
                 exit;
 
+            case 'merge_production_batches':
+                $mRes = $farm->mergeProductionBatches(
+                    (int) ($_POST['target_batch_id'] ?? 0),
+                    (int) ($_POST['source_batch_id'] ?? 0),
+                    $_POST
+                );
+                $setFlash('flash_success', "Merged {$mRes['source_code']} into {$mRes['target_code']} (age gap: {$mRes['age_diff_days']}d). Combined live flock: " . number_format((int) $mRes['combined_live_birds']) . ' birds.');
+                header('Location: /?page=production');
+                exit;
+
             case 'update_production_daily_log':
                 $farm->updateProductionDailyLog((int) ($_POST['log_id'] ?? 0), $_POST);
                 $setFlash('flash_success', 'Daily production log updated and inventory/bird counts resynced.');
