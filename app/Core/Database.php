@@ -21,7 +21,7 @@ class Database
     private int $mutationVersion = 0;
     private mixed $curlHandle = null;
     private string $supabaseCacheFile = '';
-    private int $supabaseCacheTtlSeconds = 15;
+    private int $supabaseCacheTtlSeconds = 45;
 
     public function __construct(string $storageDir, string $schemaFile)
     {
@@ -112,10 +112,11 @@ class Database
         return $headers;
     }
 
-    private function supabaseRequest(string $method, string $url, ?string $body = null): ?string
+    private function supabaseRequestWithStatus(string $method, string $url, ?string $body = null): array
     {
         $isWrite = ($method !== 'GET');
         $headers = $this->buildSupabaseHeadersArray($isWrite);
+        $timeout = $isWrite ? 12 : 7;
 
         if (function_exists('curl_init')) {
             if ($this->curlHandle === null) {
@@ -128,24 +129,33 @@ class Database
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_CUSTOMREQUEST => $method,
                 CURLOPT_HTTPHEADER => $headers,
-                CURLOPT_CONNECTTIMEOUT => 4,
-                CURLOPT_TIMEOUT => 7,
+                CURLOPT_CONNECTTIMEOUT => 5,
+                CURLOPT_TIMEOUT => $timeout,
                 CURLOPT_ENCODING => '',
                 CURLOPT_TCP_KEEPALIVE => 1,
             ];
+            if (defined('CURL_HTTP_VERSION_2TLS')) {
+                $opts[CURLOPT_HTTP_VERSION] = CURL_HTTP_VERSION_2TLS;
+            }
             if ($body !== null) {
                 $opts[CURLOPT_POSTFIELDS] = $body;
             }
             curl_setopt_array($ch, $opts);
             $res = curl_exec($ch);
-            return is_string($res) ? $res : null;
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $err = curl_error($ch);
+            return [
+                'body' => is_string($res) ? $res : null,
+                'status' => $code,
+                'error' => $err,
+            ];
         }
 
         $ctxOpts = [
             'http' => [
                 'method' => $method,
                 'header' => implode("\r\n", $headers) . "\r\n",
-                'timeout' => 7,
+                'timeout' => $timeout,
                 'ignore_errors' => true,
             ],
         ];
@@ -153,7 +163,21 @@ class Database
             $ctxOpts['http']['content'] = $body;
         }
         $raw = @file_get_contents($url, false, stream_context_create($ctxOpts));
-        return is_string($raw) ? $raw : null;
+        $status = 0;
+        if (isset($http_response_header[0]) && preg_match('/\s(\d{3})\s/', $http_response_header[0], $m)) {
+            $status = (int) $m[1];
+        }
+        return [
+            'body' => is_string($raw) ? $raw : null,
+            'status' => $status,
+            'error' => $raw === false ? 'HTTP request failed' : '',
+        ];
+    }
+
+    private function supabaseRequest(string $method, string $url, ?string $body = null): ?string
+    {
+        $resp = $this->supabaseRequestWithStatus($method, $url, $body);
+        return $resp['body'];
     }
 
     /**
@@ -226,7 +250,7 @@ class Database
         if (($_GET['action'] ?? '') === 'cron_autofeed') {
             return true;
         }
-        if (($_COOKIE['bs_fresh_db'] ?? '') === '1') {
+        if (($_COOKIE['bs_fresh_db'] ?? '') === '1' || ($_GET['_fresh'] ?? '') === '1') {
             return true;
         }
         return false;
@@ -305,16 +329,26 @@ class Database
         $this->dirty = false;
 
         if ($this->usingSupabase) {
-            if ($this->supabaseCacheFile !== '') {
-                @file_put_contents($this->supabaseCacheFile, json_encode($this->store, JSON_UNESCAPED_UNICODE));
-            }
             $url = $this->supabaseUrl . '/rest/v1/app_store?on_conflict=id';
-            $body = json_encode([
+            $body = (string) json_encode([
                 'id' => $this->supabaseRowId,
                 'data' => $this->store,
                 'updated_at' => gmdate('c'),
             ], JSON_UNESCAPED_UNICODE);
-            $this->supabaseRequest('POST', $url, (string) $body);
+
+            $resp = $this->supabaseRequestWithStatus('POST', $url, $body);
+            if ($resp['status'] < 200 || $resp['status'] >= 300) {
+                // Retry once on transient network / 5xx failure
+                usleep(200000);
+                $resp = $this->supabaseRequestWithStatus('POST', $url, $body);
+            }
+            if ($resp['status'] < 200 || $resp['status'] >= 300) {
+                $this->dirty = true;
+                throw new \RuntimeException('Database save failed (HTTP ' . $resp['status'] . '). Please try again.');
+            }
+            if ($this->supabaseCacheFile !== '') {
+                @file_put_contents($this->supabaseCacheFile, json_encode($this->store, JSON_UNESCAPED_UNICODE));
+            }
             return;
         }
 

@@ -187,172 +187,154 @@ if (($_GET['action'] ?? '') === 'download_backup') {
     exit;
 }
 
-// Automatically log daily age-rate feed & water once every 24 hours (zero-overhead no-op if already run today)
-if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($_GET['action'] ?? '') === '') {
-    $farm->runScheduledAutoFeedIfDue();
+$isPartialRequest = (($_GET['_partial'] ?? '') === '1') || (($_SERVER['HTTP_X_BLACKSWAN_PARTIAL'] ?? '') === '1');
+$isPrefetchRequest = $isPartialRequest && (($_GET['_prefetch'] ?? '') === '1');
+
+// One-shot fresh DB cookie: clear immediately on the post-redirect GET so subsequent loads use fast /tmp cache
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && !$isPartialRequest && (($_COOKIE['bs_fresh_db'] ?? '') === '1')) {
+    $clearAppCookie('bs_fresh_db');
+}
+
+// Automatically log daily age-rate feed & water once every 24 hours (skip on partial AJAX nav)
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && !$isPartialRequest && ($_GET['action'] ?? '') === '') {
+    if ($farm->runScheduledAutoFeedIfDue() !== null) {
+        $db->flush();
+    }
 }
 
 // Handle POST Actions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    // Force fresh live Supabase read on the immediate post-redirect GET across any Vercel container
-    setcookie('bs_fresh_db', '1', [
-        'expires' => time() + 20,
-        'path' => '/',
-        'secure' => $isHttps,
-        'httponly' => true,
-        'samesite' => 'Lax',
-    ]);
     $action = $_POST['action'] ?? '';
+    $redirectAfterSave = static function (string $url, ?string $msg = null) use ($db, $setFlash, $isHttps): never {
+        $db->flush();
+        setcookie('bs_fresh_db', '1', [
+            'expires' => time() + 15,
+            'path' => '/',
+            'secure' => $isHttps,
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
+        if ($msg !== null && $msg !== '') {
+            $setFlash('flash_success', $msg);
+        }
+        $sep = str_contains($url, '?') ? '&' : '?';
+        header('Location: ' . $url . $sep . '_fresh=1');
+        exit;
+    };
 
     try {
         switch ($action) {
             case 'create_incubation_batch':
                 $farm->createIncubationBatch($_POST);
-                $setFlash('flash_success', 'New incubation batch loaded into setter successfully.');
-                header('Location: /?page=incubation');
-                exit;
+                $redirectAfterSave('/?page=incubation', 'New incubation batch loaded into setter successfully.');
 
             case 'add_incubation_expense':
                 $farm->addIncubationExpense($_POST);
                 $isSharedIncExp = strtoupper(trim((string) ($_POST['incubation_batch_id'] ?? ''))) === 'ALL_ACTIVE';
-                $setFlash('flash_success', $isSharedIncExp
+                $redirectAfterSave('/?page=incubation', $isSharedIncExp
                     ? 'General incubator gas/expense split proportionally across all active batches.'
                     : 'Batch-linked operational expense recorded and added to chick cost base.');
-                header('Location: /?page=incubation');
-                exit;
 
             case 'add_candling_log':
                 $farm->addCandlingLog($_POST);
-                $setFlash('flash_success', 'Candling inspection logged and fertility metrics updated.');
-                header('Location: /?page=incubation');
-                exit;
+                $redirectAfterSave('/?page=incubation', 'Candling inspection logged and fertility metrics updated.');
 
             case 'update_candling_log':
                 $farm->updateCandlingLog((int) ($_POST['candling_log_id'] ?? 0), $_POST);
-                $setFlash('flash_success', 'Candling inspection updated and viable egg counts recalculated.');
-                header('Location: /?page=incubation');
-                exit;
+                $redirectAfterSave('/?page=incubation', 'Candling inspection updated and viable egg counts recalculated.');
 
             case 'delete_candling_log':
                 $farm->deleteCandlingLog((int) ($_POST['candling_log_id'] ?? 0));
-                $setFlash('flash_success', 'Candling inspection deleted and viable egg counts restored.');
-                header('Location: /?page=incubation');
-                exit;
+                $redirectAfterSave('/?page=incubation', 'Candling inspection deleted and viable egg counts restored.');
 
             case 'record_hatch_breakout':
                 $farm->recordHatchBreakout($_POST);
-                $setFlash('flash_success', 'Final hatch breakout recorded. Fertility %, Hatchability %, and Initial Cost per Chick computed.');
-                header('Location: /?page=incubation');
-                exit;
+                $redirectAfterSave('/?page=incubation', 'Final hatch breakout recorded. Fertility %, Hatchability %, and Initial Cost per Chick computed.');
 
             case 'push_to_production':
                 $incId = (int) ($_POST['incubation_batch_id'] ?? 0);
                 $farm->pushIncubationToProduction($incId, $_POST);
-                $setFlash('flash_success', 'Incubation batch transitioned to Flock Production! Live hatchlings and accumulated incubation cost carried over.');
-                header('Location: /?page=production');
-                exit;
+                $redirectAfterSave('/?page=production', 'Incubation batch transitioned to Flock Production! Live hatchlings and accumulated incubation cost carried over.');
 
             case 'record_incubation_payment':
                 $farm->recordIncubationPayment(
                     (int) ($_POST['incubation_batch_id'] ?? 0),
                     (float) ($_POST['payment_amount'] ?? 0)
                 );
-                $setFlash('flash_success', 'Client hatching service payment recorded.');
-                header('Location: /?page=incubation');
-                exit;
+                $redirectAfterSave('/?page=incubation', 'Client hatching service payment recorded.');
 
             case 'mark_incubation_collected':
                 $farm->markIncubationCollected((int) ($_POST['incubation_batch_id'] ?? 0));
-                $setFlash('flash_success', 'Client chicks marked as collected and batch archived.');
-                header('Location: /?page=incubation');
-                exit;
+                $redirectAfterSave('/?page=incubation', 'Client chicks marked as collected and batch archived.');
 
             case 'add_inventory_item':
                 $farm->addInventoryItem($_POST);
-                $_SESSION['flash_success'] = 'Bulk purchase converted to base units (g/ml) and unit cost computed.';
-                header('Location: /?page=inventory');
-                exit;
+                $redirectAfterSave('/?page=inventory', 'Bulk purchase converted to base units (g/ml) and unit cost computed.');
 
             case 'update_annual_farm_rent':
                 $farm->setAnnualFarmRent((float) ($_POST['annual_farm_rent'] ?? 0));
-                $_SESSION['flash_success'] = 'General farm annual rent updated. Daily live-bird rent share recalculated across all active flocks.';
-                header('Location: /?page=inventory');
-                exit;
+                $redirectAfterSave('/?page=inventory', 'General farm annual rent updated. Daily live-bird rent share recalculated across all active flocks.');
 
             case 'add_general_expense':
                 $farm->addGeneralFarmExpense($_POST);
-                $_SESSION['flash_success'] = 'General farm overhead expense logged and shared across active live chickens.';
-                header('Location: /?page=inventory');
-                exit;
+                $redirectAfterSave('/?page=inventory', 'General farm overhead expense logged and shared across active live chickens.');
 
             case 'create_production_batch':
                 $farm->createProductionBatch($_POST);
-                $_SESSION['flash_success'] = 'New commercial production batch created.';
-                header('Location: /?page=production');
-                exit;
+                $redirectAfterSave('/?page=production', 'New commercial production batch created.');
 
             case 'update_batch_overhead':
                 $batchId = (int) ($_POST['production_batch_id'] ?? 0);
                 $farm->updateProductionBatchConfig($batchId, $_POST);
-                $_SESSION['flash_success'] = 'Fixed batch house rent overhead updated and amortized across surviving birds.';
-                header('Location: /?page=production');
-                exit;
+                $redirectAfterSave('/?page=production', 'Fixed batch house rent overhead updated and amortized across surviving birds.');
 
             case 'add_production_daily_log':
                 $farm->addProductionDailyLog($_POST);
-                $_SESSION['flash_success'] = 'Daily telemetry recorded: mortality deducted, feed/meds deducted from inventory, and Live Cost per Bird updated.';
-                header('Location: /?page=production');
-                exit;
+                $redirectAfterSave('/?page=production', 'Daily telemetry recorded: mortality deducted, feed/meds deducted from inventory, and Live Cost per Bird updated.');
 
             case 'update_target_margin':
                 $batchId = (int) ($_POST['production_batch_id'] ?? 0);
                 $farm->updateProductionBatchConfig($batchId, $_POST);
-                $setFlash('flash_success', 'Target profit margin updated and Recommended Selling Price per Bird recalculated.');
-                header('Location: /?page=sales');
-                exit;
+                $redirectAfterSave('/?page=sales', 'Target profit margin updated and Recommended Selling Price per Bird recalculated.');
 
             case 'record_batch_sale':
                 $farm->recordBatchSale($_POST);
-                $setFlash('flash_success', 'Commercial bird sale recorded: live flock count deducted and realized revenue updated.');
-                header('Location: /?page=sales');
-                exit;
+                $redirectAfterSave('/?page=sales', 'Commercial bird sale recorded: live flock count deducted and realized revenue updated.');
 
             case 'record_sale_payment':
                 $saleId = (int) ($_POST['sale_id'] ?? 0);
                 $paymentAmount = (float) ($_POST['payment_amount'] ?? 0);
                 $farm->recordSalePayment($saleId, $paymentAmount);
-                $setFlash('flash_success', 'Customer balance payment recorded and receivables updated.');
-                header('Location: /?page=sales');
-                exit;
+                $redirectAfterSave('/?page=sales', 'Customer balance payment recorded and receivables updated.');
 
             case 'ask_ai_ajax':
                 header('Content-Type: application/json');
                 $reply = $ai->ask((string) ($_POST['question'] ?? ''));
+                $db->flush();
                 echo json_encode($reply);
                 exit;
 
             case 'mark_reminder_read':
                 header('Content-Type: application/json');
                 $res = $farm->markReminderAsRead((string) ($_POST['reminder_id'] ?? ''));
+                $db->flush();
                 echo json_encode($res);
                 exit;
 
             case 'mark_all_reminders_read':
                 header('Content-Type: application/json');
                 $res = $farm->markAllRemindersRead();
+                $db->flush();
                 echo json_encode($res);
                 exit;
 
             case 'ask_ai_question':
                 $ai->ask((string) ($_POST['question'] ?? ''));
-                header('Location: /?page=ai');
-                exit;
+                $redirectAfterSave('/?page=ai');
 
             case 'clear_ai_chat':
                 $ai->clearChatHistory();
-                $setFlash('flash_success', 'Farm AI conversation history reset.');
-                header('Location: /?page=ai');
-                exit;
+                $redirectAfterSave('/?page=ai', 'Farm AI conversation history reset.');
 
             case 'save_ai_settings':
                 $db->setSetting('gemini_api_key', trim((string) ($_POST['gemini_api_key'] ?? '')));
@@ -361,42 +343,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $savedModel = 'gemini-2.5-flash';
                 }
                 $db->setSetting('gemini_model', $savedModel);
-                $setFlash('flash_success', 'Google Gemini AI settings saved successfully.');
-                header('Location: /?page=ai');
-                exit;
+                $redirectAfterSave('/?page=ai', 'Google Gemini AI settings saved successfully.');
 
             case 'add_ai_memory':
                 $fact = trim((string) ($_POST['fact'] ?? ''));
                 if ($fact !== '') {
                     $farm->addAiMemory($fact, 'user_instruction');
-                    $_SESSION['flash_success'] = 'New farm house rule learned and saved to AI memory.';
+                    $redirectAfterSave('/?page=ai', 'New farm house rule learned and saved to AI memory.');
                 }
-                header('Location: /?page=ai');
-                exit;
+                $redirectAfterSave('/?page=ai');
 
             case 'delete_ai_memory':
                 $memId = (int) ($_POST['memory_id'] ?? 0);
                 if ($memId > 0) {
                     $farm->deleteAiMemory($memId);
-                    $_SESSION['flash_success'] = 'Learned farm rule removed.';
+                    $redirectAfterSave('/?page=ai', 'Learned farm rule removed.');
                 }
-                header('Location: /?page=ai');
-                exit;
+                $redirectAfterSave('/?page=ai');
 
             case 'add_fixed_asset':
                 $farm->addFixedAsset($_POST);
-                $_SESSION['flash_success'] = 'Fixed farm asset added to capital register.';
-                header('Location: /?page=finance');
-                exit;
+                $redirectAfterSave('/?page=finance', 'Fixed farm asset added to capital register.');
 
             case 'delete_fixed_asset':
                 $assetId = (int) ($_POST['asset_id'] ?? 0);
                 if ($assetId > 0) {
                     $farm->deleteFixedAsset($assetId);
-                    $_SESSION['flash_success'] = 'Fixed asset removed from register.';
+                    $redirectAfterSave('/?page=finance', 'Fixed asset removed from register.');
                 }
-                header('Location: /?page=finance');
-                exit;
+                $redirectAfterSave('/?page=finance');
 
             case 'clear_all_farm_data':
                 $confirmText = strtoupper(trim((string) ($_POST['confirm_clear'] ?? '')));
@@ -404,9 +379,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new InvalidArgumentException('Type CLEAR to confirm wiping all farm data.');
                 }
                 $farm->clearAllFarmData();
-                $_SESSION['flash_success'] = 'All farm data cleared. You are starting with a clean database.';
-                header('Location: /?page=dashboard');
-                exit;
+                $redirectAfterSave('/?page=dashboard', 'All farm data cleared. You are starting with a clean database.');
 
             case 'change_manager_password':
                 $currentPwd = (string) ($_POST['current_password'] ?? '');
@@ -416,54 +389,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new InvalidArgumentException('New password and confirmation do not match.');
                 }
                 $farm->updateManagerPassword($currentPwd, $newPwd);
-                $_SESSION['flash_success'] = 'Farm Manager password updated successfully.';
-                header('Location: /?page=' . urlencode($currentPage));
-                exit;
+                $redirectAfterSave('/?page=' . urlencode($currentPage), 'Farm Manager password updated successfully.');
 
             case 'create_layer_flock':
                 $farm->createLayerFlock($_POST);
-                $setFlash('flash_success', 'New layer flock added and ready for daily egg collection.');
-                header('Location: /?page=layers');
-                exit;
+                $redirectAfterSave('/?page=eggs', 'New layer flock added and ready for daily egg collection.');
 
             case 'retire_layer_flock':
                 $farm->retireLayerFlock((int) ($_POST['layer_flock_id'] ?? 0));
-                $setFlash('flash_success', 'Layer flock marked as retired.');
-                header('Location: /?page=layers');
-                exit;
+                $redirectAfterSave('/?page=eggs', 'Layer flock marked as retired.');
 
             case 'record_layer_daily_log':
                 $farm->recordLayerDailyLog($_POST);
-                $setFlash('flash_success', 'Daily egg collection and layer care logged to Egg Stockroom.');
-                header('Location: /?page=layers');
-                exit;
+                $redirectAfterSave('/?page=eggs', 'Daily egg collection and layer care logged to Egg Stockroom.');
 
             case 'transfer_eggs_to_incubator':
                 $farm->transferEggsToIncubator($_POST);
-                $setFlash('flash_success', 'Eggs transferred from stockroom and loaded as an active Incubator batch.');
-                header('Location: /?page=eggs');
-                exit;
+                $redirectAfterSave('/?page=eggs', 'Eggs transferred from stockroom and loaded as an active Incubator batch.');
 
             case 'record_egg_sale':
                 $farm->recordEggSale($_POST);
-                $setFlash('flash_success', 'Egg sale recorded and deducted from Egg Stockroom.');
-                header('Location: /?page=eggs');
-                exit;
+                $redirectAfterSave('/?page=eggs', 'Egg sale recorded and deducted from Egg Stockroom.');
 
             case 'record_egg_sale_payment':
                 $farm->recordEggSalePayment(
                     (int) ($_POST['egg_sale_id'] ?? 0),
                     (float) ($_POST['payment_amount'] ?? 0)
                 );
-                $setFlash('flash_success', 'Egg sale balance payment recorded.');
-                header('Location: /?page=eggs');
-                exit;
+                $redirectAfterSave('/?page=eggs', 'Egg sale balance payment recorded.');
 
             case 'update_production_batch':
                 $farm->updateProductionBatch((int) ($_POST['production_batch_id'] ?? 0), $_POST);
-                $setFlash('flash_success', 'Production batch updated successfully.');
-                header('Location: /?page=production');
-                exit;
+                $redirectAfterSave('/?page=production', 'Production batch updated successfully.');
 
             case 'merge_production_batches':
                 $mRes = $farm->mergeProductionBatches(
@@ -471,94 +428,65 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     (int) ($_POST['source_batch_id'] ?? 0),
                     $_POST
                 );
-                $setFlash('flash_success', "Merged {$mRes['source_code']} into {$mRes['target_code']} (age gap: {$mRes['age_diff_days']}d). Combined live flock: " . number_format((int) $mRes['combined_live_birds']) . ' birds.');
-                header('Location: /?page=production');
-                exit;
+                $redirectAfterSave('/?page=production', "Merged {$mRes['source_code']} into {$mRes['target_code']} (age gap: {$mRes['age_diff_days']}d). Combined live flock: " . number_format((int) $mRes['combined_live_birds']) . ' birds.');
 
             case 'update_production_daily_log':
                 $farm->updateProductionDailyLog((int) ($_POST['log_id'] ?? 0), $_POST);
-                $setFlash('flash_success', 'Daily production log updated and inventory/bird counts resynced.');
-                header('Location: /?page=production');
-                exit;
+                $redirectAfterSave('/?page=production', 'Daily production log updated and inventory/bird counts resynced.');
 
             case 'update_layer_daily_log':
                 $farm->updateLayerDailyLog((int) ($_POST['log_id'] ?? 0), $_POST);
-                $setFlash('flash_success', 'Daily layer egg log updated and store/flock counts resynced.');
-                header('Location: /?page=layers');
-                exit;
+                $redirectAfterSave('/?page=eggs', 'Daily layer egg log updated and store/flock counts resynced.');
 
             case 'update_incubation_batch':
                 $farm->updateIncubationBatch((int) ($_POST['incubation_batch_id'] ?? 0), $_POST);
-                $setFlash('flash_success', 'Incubation batch updated successfully.');
-                header('Location: /?page=incubation');
-                exit;
+                $redirectAfterSave('/?page=incubation', 'Incubation batch updated successfully.');
 
             case 'update_inventory_item':
                 $farm->updateInventoryItem((int) ($_POST['inventory_item_id'] ?? 0), $_POST);
-                $setFlash('flash_success', 'Inventory item updated and exact base-unit cost recalculated.');
-                header('Location: /?page=inventory');
-                exit;
+                $redirectAfterSave('/?page=inventory', 'Inventory item updated and exact base-unit cost recalculated.');
 
             case 'restock_inventory_item':
                 $farm->restockInventoryItem((int) ($_POST['inventory_item_id'] ?? 0), $_POST);
-                $setFlash('flash_success', 'Stock restocked successfully and weighted-average unit cost updated.');
-                header('Location: /?page=inventory');
-                exit;
+                $redirectAfterSave('/?page=inventory', 'Stock restocked successfully and weighted-average unit cost updated.');
 
             case 'add_inventory_waste':
                 $farm->addInventoryWaste($_POST);
-                $setFlash('flash_success', 'Damaged / wasted stock subtracted from inventory and logged under General Overhead.');
-                header('Location: /?page=inventory');
-                exit;
+                $redirectAfterSave('/?page=inventory', 'Damaged / wasted stock subtracted from inventory and logged under General Overhead.');
 
             case 'auto_log_daily_feed':
                 $res = $farm->autoLogDailyFeedForActiveFlocks($_POST['log_date'] ?? null);
-                if ($res['logged'] > 0) {
-                    $setFlash('flash_success', "Auto-logged daily age-rate feed & water for {$res['logged']} active flock(s) (" . implode(', ', $res['batches']) . ")" . ($res['skipped'] > 0 ? "; skipped {$res['skipped']} already logged/paused." : '.'));
-                } else {
-                    $setFlash('flash_success', $res['skipped'] > 0 ? "All {$res['skipped']} active flock(s) already have telemetry logged (or paused) for {$res['date']}." : 'No active flocks available to auto-log.');
-                }
-                header('Location: /?page=production');
-                exit;
+                $autoMsg = $res['logged'] > 0
+                    ? "Auto-logged daily age-rate feed & water for {$res['logged']} active flock(s) (" . implode(', ', $res['batches']) . ")" . ($res['skipped'] > 0 ? "; skipped {$res['skipped']} already logged/paused." : '.')
+                    : ($res['skipped'] > 0 ? "All {$res['skipped']} active flock(s) already have telemetry logged (or paused) for {$res['date']}." : 'No active flocks available to auto-log.');
+                $redirectAfterSave('/?page=production', $autoMsg);
 
             case 'save_auto_feed_settings':
                 $farm->saveAutoFeedSettings($_POST);
-                $setFlash('flash_success', '24-hour automatic feed & water settings saved. Future daily auto-logs will use your updated settings.');
-                header('Location: /?page=production');
-                exit;
+                $redirectAfterSave('/?page=production', '24-hour automatic feed & water settings saved. Future daily auto-logs will use your updated settings.');
 
             case 'distribute_shared_water':
                 $wRes = $farm->distributeSharedWaterToFlocks($_POST);
                 $costPart = $wRes['total_cost'] > 0 ? (' (₦' . number_format($wRes['total_cost'], 2) . ')') : '';
-                $setFlash('flash_success', $wRes['shared']
+                $redirectAfterSave('/?page=production', $wRes['shared']
                     ? "Disbursed {$wRes['total_liters']} L water{$costPart} proportionally across {$wRes['flocks_count']} active flock(s) by live bird count."
                     : "Logged {$wRes['total_liters']} L water{$costPart} to selected flock.");
-                header('Location: /?page=production');
-                exit;
 
             case 'upload_library_pdf':
                 $farm->addResearchLibraryItem($_POST, $_FILES['pdf_file'] ?? null);
-                $setFlash('flash_success', 'PDF added to your Research & Veterinary Library.');
-                header('Location: /?page=reports&tab=library');
-                exit;
+                $redirectAfterSave('/?page=reports&tab=library', 'PDF added to your Research & Veterinary Library.');
 
             case 'delete_library_pdf':
                 $farm->deleteResearchLibraryItem((int) ($_POST['library_id'] ?? 0));
-                $setFlash('flash_success', 'Custom PDF removed from your Research Library.');
-                header('Location: /?page=reports&tab=library');
-                exit;
+                $redirectAfterSave('/?page=reports&tab=library', 'Custom PDF removed from your Research Library.');
 
             case 'update_inventory_waste':
                 $farm->updateInventoryWaste((int) ($_POST['waste_id'] ?? 0), $_POST);
-                $setFlash('flash_success', 'Stock waste record updated and inventory balance resynced.');
-                header('Location: /?page=inventory');
-                exit;
+                $redirectAfterSave('/?page=inventory', 'Stock waste record updated and inventory balance resynced.');
 
             case 'delete_inventory_waste':
                 $farm->deleteInventoryWaste((int) ($_POST['waste_id'] ?? 0));
-                $setFlash('flash_success', 'Stock waste record deleted and quantity refunded back to store inventory.');
-                header('Location: /?page=inventory');
-                exit;
+                $redirectAfterSave('/?page=inventory', 'Stock waste record deleted and quantity refunded back to store inventory.');
         }
     } catch (Throwable $e) {
         $setFlash('flash_error', $e->getMessage());
@@ -566,9 +494,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 }
-
-$isPartialRequest = (($_GET['_partial'] ?? '') === '1') || (($_SERVER['HTTP_X_BLACKSWAN_PARTIAL'] ?? '') === '1');
-$isPrefetchRequest = $isPartialRequest && (($_GET['_prefetch'] ?? '') === '1');
 
 $flashSuccess = $isPrefetchRequest ? null : $consumeFlash('flash_success');
 $flashError = $isPrefetchRequest ? null : $consumeFlash('flash_error');
@@ -637,7 +562,7 @@ $viewData = [
     'libraryItems' => $currentPage === 'reports' ? $farm->getResearchLibraryItems() : [],
     'salesRecords' => $currentPage === 'reports' ? $db->getTable('batch_sales') : [],
     'reminders' => $farm->getActiveReminders(),
-    'aiChatHistory' => $ai->getChatHistory(),
+    'aiChatHistory' => $currentPage === 'ai' ? $ai->getChatHistory() : [],
     'aiMemories' => $currentPage === 'ai' ? $farm->getAiMemories() : [],
     'geminiApiKey' => (string) $db->getSetting('gemini_api_key', ''),
     'geminiModel' => ((string) $db->getSetting('gemini_model', 'gemini-2.5-flash') === 'gemini-3.8-flash') ? 'gemini-2.5-flash' : (string) $db->getSetting('gemini_model', 'gemini-2.5-flash'),

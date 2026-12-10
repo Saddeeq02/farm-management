@@ -1829,12 +1829,15 @@
       const triggerHoverPrefetch = (e) => {
         const anchor = e.target.closest('a');
         const page = extractInternalPage(anchor);
-        if (page && !window._bsPageCache[page]) {
-          fetchPartialPage(page, true);
-        }
+        if (!page || window._bsPageCache[page]) return;
+        clearTimeout(window._bsHoverTimer);
+        window._bsHoverTimer = setTimeout(() => {
+          if (!window._bsPageCache[page]) {
+            fetchPartialPage(page, true);
+          }
+        }, 120);
       };
       document.addEventListener('mouseover', triggerHoverPrefetch, { passive: true });
-      document.addEventListener('touchstart', triggerHoverPrefetch, { passive: true });
 
       window.addEventListener('popstate', () => {
         const u = new URL(window.location.href);
@@ -1870,23 +1873,7 @@
         }, 8000);
       });
 
-      // Background prefetch all remaining pages after initial render
-      window.addEventListener('load', () => {
-        const priorityOrder = ['production', 'dashboard', 'incubation', 'inventory', 'eggs', 'sales', 'finance', 'reports', 'ai']
-          .filter((p) => p !== currentActivePage);
-
-        let idx = 0;
-        function prefetchNextBatch() {
-          if (idx >= priorityOrder.length) return;
-          const batch = priorityOrder.slice(idx, idx + 2);
-          idx += 2;
-          Promise.all(batch.map((p) => window._bsPageCache[p] ? Promise.resolve() : fetchPartialPage(p, true)))
-            .then(() => {
-              setTimeout(prefetchNextBatch, 120);
-            });
-        }
-        setTimeout(prefetchNextBatch, 200);
-      });
+      // Note: Eager 8-page load prefetch removed to eliminate Vercel/Supabase request storms; on-demand hover prefetch handles fast navigation.
     })();
   </script>
 
